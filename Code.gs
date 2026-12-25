@@ -1,0 +1,303 @@
+// Vibes Daily Activity Tracker - TEST / DEMO data service (Google Apps Script)
+// Owner: Samir Haidar (Samir@vibes.ae). Stores the tracker's demo data in THIS spreadsheet only.
+// It only READS the live Projects 2027 sheet and the Team Schedule 2027 sheet (never writes to them).
+// PINs are kept only as hashes in Script Properties.
+const SS = SpreadsheetApp.getActive();
+const TZ = 'Asia/Dubai';
+const PROJ_SS = '1l_d1xu3hIZ5UicX6Rvcrf5ZMenyBoSjX8GQHKOkOpeM'; // Vibes Projects 2027 (read only)
+const SCHED_SS = '1TXfEYbRwfMbYlVe1jclZMPlb5bdozESMWpWePfL3DHs'; // Vibes Team Schedule 2027 (read only)
+const EH = ['ID', 'Work date', 'Person', 'Division', 'Start', 'End', 'Minutes', 'Project ID', 'Project', 'Category', 'Task', 'Status', 'Recorded by', 'Added next day', 'Created', 'Updated', 'Device', 'Data (do not edit)'];
+const PLH = ['Key', 'Person', 'Division', 'Work date', 'Submitted', 'On time', 'Tasks', 'Planned minutes', 'Data (do not edit)'];
+const AH = ['Date & time', 'By', 'Action', 'Person', 'Work date', 'Details', 'Device'];
+const CH = ['Name', 'Value (do not edit)'];
+const DEF_CATS = ['Accreditation', 'Attendance & timesheets', 'Budget preparation', 'Candidate interviews', 'Client coordination', 'Client meeting',
+  'Costing preparation', 'Email & admin', 'Internal meeting', 'Invoices & payment follow-up', 'Last-minute requests', 'Onsite operations',
+  'Payroll support', 'Proposals & quotations', 'Recruitment & sourcing', 'Reporting', 'Scheduling & deployment', 'Site visit',
+  'Staff booking', 'Staff briefing & training', 'Staffwise encoding', 'Supervisor coordination', 'Travel', 'Other'];
+const DIVS = ['FOH AUH', 'FOH DXB', 'HO', 'Hospitality', 'TA'];
+
+function sheet_(name, head) {
+  let s = SS.getSheetByName(name);
+  if (!s) {
+    s = SS.insertSheet(name); s.appendRow(head); s.setFrozenRows(1);
+    s.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#0b0b0b').setFontColor('#ffffff');
+  }
+  return s;
+}
+function setupSheets() {
+  sheet_('Entries', EH); sheet_('Plans', PLH); sheet_('Audit log', AH); sheet_('Settings', CH);
+  const d = SS.getSheetByName('Sheet1'); if (d && SS.getSheets().length > 4) SS.deleteSheet(d);
+}
+function hash_(p) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'vibes-tracker-test:' + String(p))); }
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function doGet() { return out_({ ok: true, app: 'vibes-tracker-test' }); }
+function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+function hm_(d) { return Utilities.formatDate(d || new Date(), TZ, 'HH:mm'); }
+function stamp_(d) { return Utilities.formatDate(d || new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss"); }
+function isDate_(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')); }
+function isHM_(v) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')); }
+function mins_(a, b) { if (!isHM_(a) || !isHM_(b)) return 0; const x = (+b.slice(0, 2) * 60 + +b.slice(3)) - (+a.slice(0, 2) * 60 + +a.slice(3)); return x < 0 ? x + 1440 : x; }
+function addDays_(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+function dayDiff_(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5); }
+function str_(v, n) { return String(v == null ? '' : v).slice(0, n); }
+
+// ---------- Settings ----------
+function readCfg_() {
+  const v = sheet_('Settings', CH).getDataRange().getValues(); const c = {};
+  for (let i = 1; i < v.length; i++) { try { c[v[i][0]] = JSON.parse(v[i][1]); } catch (e) {} }
+  return { cats: Array.isArray(c.cats) && c.cats.length ? c.cats : DEF_CATS, due: isHM_(c.due) ? c.due : '09:00', off: c.off || {}, habits: Array.isArray(c.habits) ? c.habits : [] };
+}
+function writeCfg_(k, val) {
+  const s = sheet_('Settings', CH); const v = s.getDataRange().getValues();
+  for (let i = 1; i < v.length; i++) { if (v[i][0] === k) { s.getRange(i + 1, 2).setValue(JSON.stringify(val)); return; } }
+  s.appendRow([k, JSON.stringify(val)]);
+}
+
+// ---------- Read-only feeds from the live apps ----------
+function staff_() {
+  const c = CacheService.getScriptCache(); const hit = c.get('staff'); if (hit) return JSON.parse(hit);
+  let list = [];
+  try {
+    const v = SpreadsheetApp.openById(SCHED_SS).getSheetByName('Settings').getDataRange().getValues();
+    for (let i = 1; i < v.length; i++) if (v[i][0] === 'staff') { list = JSON.parse(v[i][1]); break; }
+  } catch (e) {}
+  const t = today_();
+  list = (list || []).filter(p => p && p.name && p.on !== false && !(p.to && p.to < t))
+    .map(p => ({ id: str_(p.id, 30), name: str_(p.name, 80), div: str_(p.div, 30), pos: str_(p.pos, 60), type: p.type === 'Temporary' ? 'Temporary' : 'Full time' }));
+  c.put('staff', JSON.stringify(list), 600);
+  return list;
+}
+function people_() {
+  const cfg = readCfg_();
+  return staff_().map(p => Object.assign({}, p, { track: DIVS.indexOf(p.div) >= 0 && cfg.off[p.id] !== true }));
+}
+function projects_() {
+  const c = CacheService.getScriptCache(); const hit = c.get('proj'); if (hit) return JSON.parse(hit);
+  const out = []; const t = today_(); const lo = addDays_(t, -21), hi = addDays_(t, 21);
+  const d = v => Object.prototype.toString.call(v) === '[object Date]' ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd') : str_(v, 10);
+  try {
+    const v = SpreadsheetApp.openById(PROJ_SS).getSheetByName('Projects').getDataRange().getValues();
+    for (let i = 1; i < v.length; i++) {
+      const r = v[i]; if (!r[0]) continue;
+      const st = d(r[6]), en = d(r[7]) || st, status = str_(r[2], 30);
+      if (/cancel|lost/i.test(status)) continue;
+      if (st && (en < lo || st > hi)) continue;
+      out.push({ id: str_(r[0], 20), div: str_(r[1], 20), name: str_(r[3], 70), client: str_(r[4], 50), from: st, to: en });
+    }
+  } catch (e) {}
+  out.sort((a, b) => (a.from || '').localeCompare(b.from || '') || a.name.localeCompare(b.name));
+  const list = out.slice(0, 400);
+  c.put('proj', JSON.stringify(list), 600);
+  return list;
+}
+
+// ---------- Data ----------
+function readEntries_(from, to) {
+  const v = sheet_('Entries', EH).getDataRange().getValues(); const res = [];
+  for (let i = 1; i < v.length; i++) {
+    if (!v[i][17]) continue;
+    try { const e = JSON.parse(v[i][17]); e.row = i + 1; if (e.st === 'running' || (e.date >= from && e.date <= to)) res.push(e); } catch (x) {}
+  }
+  return res;
+}
+function findEntry_(id) {
+  const s = sheet_('Entries', EH); const n = s.getLastRow(); if (n < 2) return null;
+  const ids = s.getRange(2, 1, n - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) {
+    const e = JSON.parse(s.getRange(i + 2, 18).getValue() || '{}'); e.row = i + 2; return e;
+  }
+  return null;
+}
+function entryRow_(e) {
+  return [e.id, e.date, e.who, e.div || '', e.start || '', e.end || '', e.mins || 0, e.proj || '', e.projName || '', e.cat || '', e.task || '',
+    e.st || '', e.src === 'timer' ? 'Live timer' : 'Typed', e.late ? ('Yes (+' + e.late + ' day' + (e.late > 1 ? 's' : '') + ')') : '', e.created || '', e.updated || '', e.dev || '',
+    JSON.stringify(Object.assign({}, e, { row: undefined }))];
+}
+function putEntry_(e) {
+  const s = sheet_('Entries', EH); const row = e.row; delete e.row;
+  if (row) s.getRange(row, 1, 1, EH.length).setValues([entryRow_(e)]); else s.appendRow(entryRow_(e));
+}
+function readPlans_(from, to) {
+  const v = sheet_('Plans', PLH).getDataRange().getValues(); const res = [];
+  for (let i = 1; i < v.length; i++) { if (!v[i][8]) continue; try { const p = JSON.parse(v[i][8]); if (p.date >= from && p.date <= to) res.push(p); } catch (x) {} }
+  return res;
+}
+function audit_(by, action, who, date, det, dev) { sheet_('Audit log', AH).appendRow([new Date(), by || '', action, who || '', date ? "'" + date : '', str_(det, 500), str_(dev, 40)]); }
+function readAudit_(from, to) {
+  const v = sheet_('Audit log', AH).getDataRange().getValues(); const res = [];
+  for (let i = Math.max(1, v.length - 3000); i < v.length; i++) {
+    const isD = x => Object.prototype.toString.call(x) === '[object Date]';
+    const t = isD(v[i][0]) ? stamp_(v[i][0]) : String(v[i][0]); const d = t.slice(0, 10);
+    const wd = isD(v[i][4]) ? Utilities.formatDate(v[i][4], TZ, 'yyyy-MM-dd') : String(v[i][4] || '').replace(/^'/, '');
+    if ((d >= from && d <= to) || (wd && wd >= from && wd <= to)) res.push({ t: t, by: v[i][1], a: v[i][2], who: v[i][3], date: wd, det: String(v[i][5]), dev: String(v[i][6]) });
+  }
+  return res.slice(-1500);
+}
+function cleanEntry_(x, cats) {
+  const e = {
+    date: isDate_(x.date) ? x.date : today_(), start: isHM_(x.start) ? x.start : '', end: isHM_(x.end) ? x.end : '',
+    proj: str_(x.proj, 20), projName: str_(x.projName, 80), cat: cats.indexOf(x.cat) >= 0 ? x.cat : 'Other', task: str_(x.task, 200),
+    st: ['done', 'progress', 'paused'].indexOf(x.st) >= 0 ? x.st : 'done', urgent: !!x.urgent, note: str_(x.note, 300)
+  };
+  e.mins = e.start && e.end ? mins_(e.start, e.end) : Math.max(0, Math.min(1440, Number(x.mins) || 0));
+  return e;
+}
+function newId_() { return 'E' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+
+// ---------- Demo sample data ----------
+function seed_(by) {
+  const ppl = people_().filter(p => p.track); const pr = projects_(); const cats = readCfg_().cats;
+  const t = today_(); const rows = [], plans = [];
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const fmt = m => ('0' + Math.floor(m / 60) % 24).slice(-2) + ':' + ('0' + m % 60).slice(-2);
+  const projFor = div => { const l = pr.filter(p => p.div === div); return l.length ? l : (pr.length ? pr : [{ id: '', name: 'Internal' }]); };
+  const tasks = ['Follow up with client', 'Book staff for the shift', 'Send the briefing pack', 'Check attendance sheet', 'Update the costing', 'Call supervisors', 'Interview candidates', 'Prepare the budget', 'Encode staff on Staffwise', 'Reply to client email'];
+  for (let back = 4; back >= 0; back--) {
+    const date = addDays_(t, -back); const dow = new Date(date + 'T12:00:00Z').getUTCDay();
+    ppl.forEach((p, pi) => {
+      if (dow === 0 && pi % 4) return; // a few people on Sunday
+      if ((pi + back) % 9 === 0) return; // someone without entries each day
+      const pl = projFor(p.div); const items = [];
+      const lateP = (pi + back) % 5 === 0, noPlan = (pi + back) % 7 === 0;
+      let m = 8 * 60 + 40 + (pi % 5) * 7; const end = back === 0 ? Math.min(hm2m_(hm_()), 18 * 60) : 18 * 60 + (pi % 3) * 50;
+      let k = 0;
+      while (m < end - 20 && k < 7) {
+        const len = 25 + ((pi * 7 + k * 13 + back * 5) % 6) * 20; const pj = pick(pl); const cat = pick(cats.slice(0, cats.length - 1));
+        const urgent = (pi + k + back) % 11 === 0; const typed = (pi + k) % 4 === 0; const nextDay = back > 0 && (pi + k + back) % 13 === 0;
+        const s = fmt(m), e = fmt(Math.min(m + len, end));
+        const created = nextDay ? addDays_(date, 1) + 'T08:4' + (k % 10) + ':00' : date + 'T' + (typed ? fmt(Math.min(m + len + 15, 23 * 60 + 50)) : e) + ':00';
+        const running = back === 0 && m + len >= end && k > 0 && pi % 3 === 0;
+        rows.push({
+          id: newId_() + pi + k, date: date, who: p.name, div: p.div, start: s, end: running ? '' : e, mins: running ? 0 : mins_(s, e), proj: pj.id, projName: pj.name, cat: urgent ? 'Last-minute requests' : cat,
+          task: pick(tasks), st: running ? 'running' : 'done', urgent: urgent, src: typed || nextDay ? 'typed' : 'timer', late: nextDay ? 1 : 0, created: created, updated: created, dev: 'demo', demo: 1
+        });
+        if (!urgent && items.length < 5) items.push({ proj: pj.id, projName: pj.name, cat: cat, task: pick(tasks), est: len });
+        m += len + (k === 2 ? 45 : 5); k++;
+      }
+      if (!noPlan && items.length) plans.push({ who: p.name, div: p.div, date: date, items: items, sub: date + 'T' + (lateP ? '10:1' + (pi % 10) : '08:' + (30 + pi % 29)) + ':00', ontime: !lateP, demo: 1 });
+    });
+  }
+  const s = sheet_('Entries', EH); if (rows.length) s.getRange(s.getLastRow() + 1, 1, rows.length, EH.length).setValues(rows.map(entryRow_));
+  const q = sheet_('Plans', PLH); if (plans.length) q.getRange(q.getLastRow() + 1, 1, plans.length, PLH.length).setValues(plans.map(planRow_));
+  audit_(by, 'Sample data loaded', '', '', rows.length + ' activities, ' + plans.length + ' plans', '');
+  return rows.length;
+}
+function hm2m_(h) { return +h.slice(0, 2) * 60 + +h.slice(3); }
+function planRow_(p) { return [p.who + '|' + p.date, p.who, p.div || '', p.date, p.sub, p.ontime ? 'Yes' : 'Late', p.items.length, p.items.reduce((a, b) => a + (Number(b.est) || 0), 0), JSON.stringify(p)]; }
+function clear_(by) {
+  ['Entries', 'Plans'].forEach(n => { const s = SS.getSheetByName(n); if (s && s.getLastRow() > 1) s.deleteRows(2, s.getLastRow() - 1); });
+  audit_(by, 'All demo data cleared', '', '', '', '');
+}
+
+// ---------- Web app ----------
+function doPost(e) {
+  let r; try { r = JSON.parse(e.postData.contents); } catch (x) { return out_({ ok: false, err: 'bad' }); }
+  const P = PropertiesService.getScriptProperties();
+  const H = { admin: P.getProperty('ADMIN'), full: P.getProperty('FULL'), temp: P.getProperty('TEMP'), view: P.getProperty('VIEW') };
+  if (r.action === 'status') return out_({ ok: true, setup: !H.admin });
+  if (r.action === 'setup') {
+    if (H.admin) return out_({ ok: false, err: 'done' });
+    const k = ['admin', 'full', 'temp', 'view'], v = k.map(x => String(r[x] || ''));
+    if (v.some(x => x.length < 4) || new Set(v).size !== 4) return out_({ ok: false, err: 'pin' });
+    k.forEach((x, i) => P.setProperty(x.toUpperCase(), hash_(v[i]))); setupSheets(); audit_('Setup', 'PINs set', '', '', '', '');
+    return out_({ ok: true, role: 'admin' });
+  }
+  const h = hash_(r.pin || '');
+  const role = h === H.admin ? 'admin' : h === H.full ? 'full' : h === H.temp ? 'temp' : h === H.view ? 'view' : null;
+  if (!role) { Utilities.sleep(800); return out_({ ok: false, err: 'pin' }); }
+  const ppl = people_();
+  const allowed = role === 'admin' ? ppl : role === 'full' ? ppl.filter(p => p.track && p.type === 'Full time') : role === 'temp' ? ppl.filter(p => p.track && p.type === 'Temporary') : [];
+  if (r.action === 'login') return out_({ ok: true, role: role, names: allowed.map(p => p.name) });
+  const me = role === 'view' ? null : allowed.find(p => p.name === r.by);
+  if (role !== 'view' && !me) return out_({ ok: false, err: 'who' });
+  const by = me ? me.name : 'View only', dev = str_(r.dev, 40);
+  if (r.action === 'load') {
+    const from = isDate_(r.from) ? r.from : today_(), to = isDate_(r.to) ? r.to : from;
+    const cfg = readCfg_();
+    const res = { ok: true, role: role, me: me ? me.name : '', today: today_(), now: hm_(), people: ppl, projects: projects_(), cfg: { cats: cfg.cats, due: cfg.due, habits: cfg.habits },
+      entries: readEntries_(from, to).map(x => { delete x.row; return x; }), plans: readPlans_(from, to) };
+    const habitsOk = role === 'admin' || cfg.habits.indexOf(by) >= 0;
+    if (habitsOk) res.habits = true;
+    if (role === 'admin') { res.audit = readAudit_(from, to); res.cfg.off = cfg.off; }
+    return out_(res);
+  }
+  if (role === 'view') return out_({ ok: false, err: 'readonly' });
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const cfg = readCfg_(); const now = new Date(), t = today_(), ts = stamp_(now);
+    const own = x => role === 'admin' || x.who === me.name;
+    if (r.action === 'start') { // start a live timer; any running timer of this person is paused first
+      const f = cleanEntry_(r.entry || {}, cfg.cats);
+      readEntries_(t, t).filter(x => x.st === 'running' && x.who === me.name).forEach(x => {
+        x.end = hm_(now); x.mins = mins_(x.start, x.end); x.st = 'paused'; x.updated = ts; putEntry_(x);
+        audit_(by, 'Timer paused (switched task)', x.who, x.date, x.task, dev);
+      });
+      const e = Object.assign(f, { id: newId_(), date: t, who: me.name, div: me.div, start: hm_(now), end: '', mins: 0, st: 'running', src: 'timer', late: 0, created: ts, updated: ts, dev: dev });
+      putEntry_(e); audit_(by, r.entry && r.entry.urgent ? 'Urgent task started' : 'Timer started', me.name, t, (e.projName ? e.projName + ' · ' : '') + e.cat + ' · ' + e.task, dev);
+      return out_({ ok: true, entry: e });
+    }
+    if (r.action === 'stop') { // pause or finish the running timer
+      const x = findEntry_(r.id); if (!x || !own(x)) return out_({ ok: false, err: 'own' });
+      if (x.st !== 'running') return out_({ ok: false, err: 'notrunning' });
+      x.end = hm_(now); x.mins = mins_(x.start, x.end); x.st = r.st === 'paused' ? 'paused' : 'done'; x.updated = ts; if (r.note) x.note = str_(r.note, 300);
+      putEntry_(x); audit_(by, x.st === 'done' ? 'Timer finished' : 'Timer paused', x.who, x.date, x.task + ' · ' + x.mins + ' min', dev);
+      delete x.row; return out_({ ok: true, entry: x });
+    }
+    if (r.action === 'saveEntry') { // typed activity (new or edit)
+      const f = cleanEntry_(r.entry || {}, cfg.cats);
+      if (!f.start || !f.end) return out_({ ok: false, err: 'time' });
+      if (f.date > t) return out_({ ok: false, err: 'future' });
+      let e;
+      if (r.entry.id) {
+        e = findEntry_(r.entry.id); if (!e || !own(e)) return out_({ ok: false, err: 'own' });
+        const before = [e.date, e.start, e.end, e.projName, e.cat, e.task, e.st].join(' | ');
+        Object.assign(e, f, { updated: ts, edits: (e.edits || 0) + 1 });
+        putEntry_(e); audit_(by, 'Activity edited', e.who, e.date, 'Before: ' + before + '  →  After: ' + [e.date, e.start, e.end, e.projName, e.cat, e.task, e.st].join(' | '), dev);
+      } else {
+        const who = role === 'admin' && r.entry.who ? ppl.find(p => p.name === r.entry.who) : me; if (!who) return out_({ ok: false, err: 'who' });
+        const late = Math.max(0, dayDiff_(f.date, t));
+        e = Object.assign(f, { id: newId_(), who: who.name, div: who.div, src: 'typed', late: late, created: ts, updated: ts, dev: dev });
+        putEntry_(e); audit_(by, late ? 'Activity added next day' : 'Activity added', e.who, e.date, e.start + '–' + e.end + ' · ' + (e.projName ? e.projName + ' · ' : '') + e.cat + ' · ' + e.task, dev);
+      }
+      delete e.row; return out_({ ok: true, entry: e });
+    }
+    if (r.action === 'delEntry') {
+      const e = findEntry_(r.id); if (!e || !own(e)) return out_({ ok: false, err: 'own' });
+      e.st = 'deleted'; e.updated = ts; putEntry_(e);
+      audit_(by, 'Activity deleted', e.who, e.date, e.start + '–' + e.end + ' · ' + e.task, dev);
+      return out_({ ok: true });
+    }
+    if (r.action === 'savePlan') {
+      const date = isDate_(r.date) ? r.date : t; if (date < t) return out_({ ok: false, err: 'past' });
+      const items = (r.items || []).slice(0, 15).map(x => ({ proj: str_(x.proj, 20), projName: str_(x.projName, 80), cat: cfg.cats.indexOf(x.cat) >= 0 ? x.cat : 'Other', task: str_(x.task, 200), est: Math.max(0, Math.min(720, Number(x.est) || 0)) })).filter(x => x.task || x.projName);
+      if (!items.length) return out_({ ok: false, err: 'empty' });
+      const s = sheet_('Plans', PLH); const key = me.name + '|' + date; const v = s.getDataRange().getValues(); let row = -1, old = null;
+      for (let i = 1; i < v.length; i++) if (v[i][0] === key) { row = i + 1; try { old = JSON.parse(v[i][8]); } catch (x) {} break; }
+      const ontime = old ? old.ontime : (date > t || hm_(now) <= cfg.due);
+      const p = { who: me.name, div: me.div, date: date, items: items, sub: old ? old.sub : ts, ontime: ontime, upd: ts, dev: dev };
+      if (row > 0) s.getRange(row, 1, 1, PLH.length).setValues([planRow_(p)]); else s.appendRow(planRow_(p));
+      audit_(by, old ? 'Plan updated' : (ontime ? 'Plan sent' : 'Plan sent late'), me.name, date, items.length + ' tasks', dev);
+      return out_({ ok: true, plan: p });
+    }
+    if (role !== 'admin') return out_({ ok: false, err: 'admin' });
+    if (r.action === 'saveCfg') {
+      if (Array.isArray(r.cats)) { const c = r.cats.map(x => str_(x, 40).trim()).filter(Boolean); if (c.indexOf('Other') < 0) c.push('Other'); writeCfg_('cats', c.slice(0, 60)); }
+      if (isHM_(r.due)) writeCfg_('due', r.due);
+      if (r.off && typeof r.off === 'object') writeCfg_('off', r.off);
+      if (Array.isArray(r.habits)) writeCfg_('habits', r.habits.map(x => str_(x, 80)));
+      audit_(by, 'Settings changed', '', '', str_(r.what || '', 300), dev);
+      return out_({ ok: true });
+    }
+    if (r.action === 'setPin') {
+      const k = String(r.which || ''); if (['ADMIN', 'FULL', 'TEMP', 'VIEW'].indexOf(k) < 0) return out_({ ok: false, err: 'bad' });
+      const v = String(r.newPin || ''); if (v.length < 4) return out_({ ok: false, err: 'pin' });
+      const nh = hash_(v); if (Object.keys(H).some(x => x.toUpperCase() !== k && H[x] === nh)) return out_({ ok: false, err: 'same' });
+      P.setProperty(k, nh); audit_(by, 'PIN changed', '', '', k + ' PIN', dev);
+      return out_({ ok: true });
+    }
+    if (r.action === 'seed') return out_({ ok: true, n: seed_(by) });
+    if (r.action === 'clear') { clear_(by); return out_({ ok: true }); }
+    if (r.action === 'refresh') { CacheService.getScriptCache().removeAll(['staff', 'proj']); return out_({ ok: true }); }
+    return out_({ ok: false, err: 'unknown' });
+  } finally { lock.releaseLock(); }
+}
