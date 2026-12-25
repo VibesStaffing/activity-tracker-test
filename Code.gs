@@ -10,10 +10,11 @@ const EH = ['ID', 'Work date', 'Person', 'Division', 'Start', 'End', 'Minutes', 
 const PLH = ['Key', 'Person', 'Division', 'Work date', 'Submitted', 'On time', 'Tasks', 'Planned minutes', 'Data (do not edit)'];
 const AH = ['Date & time', 'By', 'Action', 'Person', 'Work date', 'Details', 'Device'];
 const CH = ['Name', 'Value (do not edit)'];
-const DEF_CATS = ['Accreditation', 'Attendance & timesheets', 'Budget preparation', 'Candidate interviews', 'Client coordination', 'Client meeting',
-  'Costing preparation', 'Email & admin', 'Internal meeting', 'Invoices & payment follow-up', 'Last-minute requests', 'Onsite operations',
-  'Payroll support', 'Proposals & quotations', 'Recruitment & sourcing', 'Reporting', 'Scheduling & deployment', 'Site visit',
-  'Staff booking', 'Staff briefing & training', 'Staffwise encoding', 'Supervisor coordination', 'Travel', 'Other'];
+const DEF_CATS = ['Calls & meetings', 'Client follow-up', 'Staff booking & scheduling', 'Recruitment & sourcing', 'Costing & budget', 'Onsite / event operations', 'Admin & reporting', 'Other'];
+const DEF_ASSIGN = ['Faisal Khurshid Ali', 'Zaid Almatloob', 'Elena Nechushkina', 'Ahmad Saaydoun', 'Katrina Ramos', 'Alaa Abdulkhalik'];
+const TH = ['ID', 'Assigned to', 'Division', 'Task', 'Project', 'Team project', 'Due', 'Priority', 'Status', 'Assigned by', 'Created', 'Updated', 'Data (do not edit)'];
+const GH = ['ID', 'Team project', 'Linked project', 'From', 'To', 'Members', 'Lead', 'Created by', 'Status', 'Data (do not edit)'];
+const MH = ['ID', 'Date & time', 'By', 'To', 'On', 'Comment', 'Seen', 'Data (do not edit)'];
 const DIVS = ['FOH AUH', 'FOH DXB', 'HO', 'Hospitality', 'TA'];
 
 function sheet_(name, head) {
@@ -25,7 +26,7 @@ function sheet_(name, head) {
   return s;
 }
 function setupSheets() {
-  sheet_('Entries', EH); sheet_('Plans', PLH); sheet_('Audit log', AH); sheet_('Settings', CH);
+  sheet_('Entries', EH); sheet_('Plans', PLH); sheet_('Tasks', TH); sheet_('Team projects', GH); sheet_('Comments', MH); sheet_('Audit log', AH); sheet_('Settings', CH);
   const d = SS.getSheetByName('Sheet1'); if (d && SS.getSheets().length > 4) SS.deleteSheet(d);
 }
 function hash_(p) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'vibes-tracker-test:' + String(p))); }
@@ -45,7 +46,7 @@ function str_(v, n) { return String(v == null ? '' : v).slice(0, n); }
 function readCfg_() {
   const v = sheet_('Settings', CH).getDataRange().getValues(); const c = {};
   for (let i = 1; i < v.length; i++) { try { c[v[i][0]] = JSON.parse(v[i][1]); } catch (e) {} }
-  return { cats: Array.isArray(c.cats) && c.cats.length ? c.cats : DEF_CATS, due: isHM_(c.due) ? c.due : '09:00', off: c.off || {}, habits: Array.isArray(c.habits) ? c.habits : [] };
+  return { cats: Array.isArray(c.cats) && c.cats.length ? c.cats : DEF_CATS, due: isHM_(c.due) ? c.due : '09:00', off: c.off || {}, habits: Array.isArray(c.habits) ? c.habits : [], assign: Array.isArray(c.assign) ? c.assign : DEF_ASSIGN };
 }
 function writeCfg_(k, val) {
   const s = sheet_('Settings', CH); const v = s.getDataRange().getValues();
@@ -117,6 +118,20 @@ function putEntry_(e) {
   const s = sheet_('Entries', EH); const row = e.row; delete e.row;
   if (row) s.getRange(row, 1, 1, EH.length).setValues([entryRow_(e)]); else s.appendRow(entryRow_(e));
 }
+// generic sheets where the last column holds the JSON record and column A the ID
+function readJ_(name, head) {
+  const v = sheet_(name, head).getDataRange().getValues(); const res = []; const k = head.length - 1;
+  for (let i = 1; i < v.length; i++) { if (!v[i][k]) continue; try { const o = JSON.parse(v[i][k]); o.row = i + 1; res.push(o); } catch (x) {} }
+  return res;
+}
+function putJ_(name, head, o, rowFn) {
+  const s = sheet_(name, head); const row = o.row; delete o.row; const vals = rowFn(o).concat([JSON.stringify(o)]);
+  if (row) s.getRange(row, 1, 1, head.length).setValues([vals]); else s.appendRow(vals);
+}
+const taskRow_ = t => [t.id, t.to, t.div || '', t.title, t.projName || '', t.teamName || '', t.due + (t.dueTime ? ' ' + t.dueTime : ''), t.prio === 'urgent' ? 'Urgent' : 'Normal', t.st, t.by, t.created, t.updated];
+const teamRow_ = g => [g.id, g.name, g.projName || '', g.from, g.to, (g.members || []).join(', '), g.lead || '', g.by, g.closed ? 'Closed' : 'Active'];
+const comRow_ = c => [c.id, c.t, c.by, c.to, (c.refType === 'task' ? 'Task: ' : 'Activity: ') + (c.refTitle || ''), c.text, c.seen || ''];
+function stripRow_(a) { return a.map(o => { delete o.row; return o; }); }
 function readPlans_(from, to) {
   const v = sheet_('Plans', PLH).getDataRange().getValues(); const res = [];
   for (let i = 1; i < v.length; i++) { if (!v[i][8]) continue; try { const p = JSON.parse(v[i][8]); if (p.date >= from && p.date <= to) res.push(p); } catch (x) {} }
@@ -168,7 +183,7 @@ function seed_(by) {
         const created = nextDay ? addDays_(date, 1) + 'T08:4' + (k % 10) + ':00' : date + 'T' + (typed ? fmt(Math.min(m + len + 15, 23 * 60 + 50)) : e) + ':00';
         const running = back === 0 && m + len >= end && k > 0 && pi % 3 === 0;
         rows.push({
-          id: newId_() + pi + k, date: date, who: p.name, div: p.div, start: s, end: running ? '' : e, mins: running ? 0 : mins_(s, e), proj: pj.id, projName: pj.name, cat: urgent ? 'Last-minute requests' : cat,
+          id: newId_() + pi + k, date: date, who: p.name, div: p.div, start: s, end: running ? '' : e, mins: running ? 0 : mins_(s, e), proj: pj.id, projName: pj.name, cat: urgent ? cats[0] : cat,
           task: pick(tasks), st: running ? 'running' : 'done', urgent: urgent, src: typed || nextDay ? 'typed' : 'timer', late: nextDay ? 1 : 0, created: created, updated: created, dev: 'demo', demo: 1
         });
         if (!urgent && items.length < 5) items.push({ proj: pj.id, projName: pj.name, cat: cat, task: pick(tasks), est: len });
@@ -179,13 +194,31 @@ function seed_(by) {
   }
   const s = sheet_('Entries', EH); if (rows.length) s.getRange(s.getLastRow() + 1, 1, rows.length, EH.length).setValues(rows.map(entryRow_));
   const q = sheet_('Plans', PLH); if (plans.length) q.getRange(q.getLastRow() + 1, 1, plans.length, PLH.length).setValues(plans.map(planRow_));
+  // sample team project + assigned tasks + comments
+  const auh = ppl.filter(p => p.div === 'FOH AUH'); const pj = projFor('FOH AUH')[0] || { id: '', name: 'Internal' };
+  const tasksOut = [];
+  if (auh.length >= 3) {
+    const mem = auh.slice(0, 4).map(p => p.name); const g = { id: 'G' + newId_(), name: (pj.name || 'Special project') + ' – setup week', proj: pj.id, projName: pj.name, from: addDays_(t, -1), to: addDays_(t, 4), members: mem, lead: mem[0], note: 'Sample team project', by: 'Samir Haidar', created: t + 'T08:00:00', updated: t + 'T08:00:00', demo: 1 };
+    putJ_('Team projects', GH, g, teamRow_);
+    const plan = ['Confirm headcount with client', 'Shortlist candidates', 'Send offers', 'Prepare briefing pack', 'Accreditation list', 'Uniform sizes', 'Final roster', 'Site walk-through'];
+    for (let d = 0; d < 6; d++) mem.forEach((n, i) => {
+      const due = addDays_(g.from, d); const title = plan[(d * 2 + i) % plan.length];
+      const st = due < t ? 'done' : (due === t && i % 2 === 0 ? 'progress' : 'open');
+      tasksOut.push({ id: 'T' + newId_() + d + i, grp: '', to: n, div: 'FOH AUH', title: title, note: '', proj: pj.id, projName: pj.name, cat: '', due: due, dueTime: '', prio: d === 1 && i === 1 ? 'urgent' : 'normal', team: g.id, teamName: g.name, by: 'Samir Haidar', st: st, created: g.created, updated: g.created, seen: due < t ? g.created : '', doneAt: st === 'done' ? due + 'T16:00:00' : '', demo: 1 });
+    });
+  }
+  ppl.filter(p => p.type === 'Temporary').slice(0, 3).forEach((p, i) => tasksOut.push({ id: 'T' + newId_() + 'm' + i, grp: '', to: p.name, div: p.div, title: ['Call the 10 new ushers to confirm', 'Update attendance sheet for yesterday', 'Collect passport copies'][i], note: '', proj: '', projName: '', cat: '', due: t, dueTime: i === 0 ? '13:00' : '', prio: i === 0 ? 'urgent' : 'normal', team: '', teamName: '', by: (ppl.find(q => q.div === p.div && DEF_ASSIGN.indexOf(q.name) >= 0) || { name: 'Samir Haidar' }).name, st: 'open', created: t + 'T09:10:00', updated: t + 'T09:10:00', seen: '', demo: 1 }));
+  if (tasksOut.length) { const q2 = sheet_('Tasks', TH); q2.getRange(q2.getLastRow() + 1, 1, tasksOut.length, TH.length).setValues(tasksOut.map(o => taskRow_(o).concat([JSON.stringify(o)]))); }
+  const ce = rows.filter(e => e.date === t && e.st === 'done').slice(0, 2);
+  ce.forEach((e, i) => putJ_('Comments', MH, { id: 'C' + newId_() + i, t: t + 'T1' + (1 + i) + ':05:00', by: 'Samir Haidar', to: e.who, ref: e.id, refType: 'entry', refTitle: (e.projName ? e.projName + ' · ' : '') + e.task, text: ['Good, please share the final number with me by 3pm.', 'Can you also copy Finance on this?'][i], seen: '', demo: 1 }, comRow_));
   audit_(by, 'Sample data loaded', '', '', rows.length + ' activities, ' + plans.length + ' plans', '');
   return rows.length;
 }
+function person_(ppl, n) { return ppl.find(p => p.name === n); }
 function hm2m_(h) { return +h.slice(0, 2) * 60 + +h.slice(3); }
 function planRow_(p) { return [p.who + '|' + p.date, p.who, p.div || '', p.date, p.sub, p.ontime ? 'Yes' : 'Late', p.items.length, p.items.reduce((a, b) => a + (Number(b.est) || 0), 0), JSON.stringify(p)]; }
 function clear_(by) {
-  ['Entries', 'Plans'].forEach(n => { const s = SS.getSheetByName(n); if (s && s.getLastRow() > 1) s.deleteRows(2, s.getLastRow() - 1); });
+  ['Entries', 'Plans', 'Tasks', 'Team projects', 'Comments'].forEach(n => { const s = SS.getSheetByName(n); if (s && s.getLastRow() > 1) s.deleteRows(2, s.getLastRow() - 1); });
   audit_(by, 'All demo data cleared', '', '', '', '');
 }
 
@@ -218,6 +251,11 @@ function doPost(e) {
       entries: readEntries_(from, to).map(x => { delete x.row; return x; }), plans: readPlans_(from, to) };
     const habitsOk = role === 'admin' || cfg.habits.indexOf(by) >= 0;
     if (habitsOk) res.habits = true;
+    res.cfg.assign = cfg.assign; res.canAssign = role === 'admin' || cfg.assign.indexOf(by) >= 0;
+    const lo = addDays_(today_(), -45);
+    res.tasks = stripRow_(readJ_('Tasks', TH).filter(t => t.st !== 'deleted' && (t.st !== 'done' || t.due >= from || (t.doneAt || '') >= from)));
+    res.teams = stripRow_(readJ_('Team projects', GH).filter(g => !g.deleted && (!g.closed || g.to >= lo)));
+    res.comments = stripRow_(readJ_('Comments', MH).filter(c => c.t.slice(0, 10) >= lo));
     if (role === 'admin') { res.audit = readAudit_(from, to); res.cfg.off = cfg.off; }
     return out_(res);
   }
@@ -232,7 +270,7 @@ function doPost(e) {
         x.end = hm_(now); x.mins = mins_(x.start, x.end); x.st = 'paused'; x.updated = ts; putEntry_(x);
         audit_(by, 'Timer paused (switched task)', x.who, x.date, x.task, dev);
       });
-      const e = Object.assign(f, { id: newId_(), date: t, who: me.name, div: me.div, start: hm_(now), end: '', mins: 0, st: 'running', src: 'timer', late: 0, created: ts, updated: ts, dev: dev });
+      const e = Object.assign(f, { id: newId_(), date: t, who: me.name, div: me.div, start: hm_(now), end: '', mins: 0, st: 'running', src: 'timer', late: 0, created: ts, updated: ts, dev: dev, resume: str_(r.entry && r.entry.resume, 40), task_id: str_(r.entry && r.entry.taskId, 40) });
       putEntry_(e); audit_(by, r.entry && r.entry.urgent ? 'Urgent task started' : 'Timer started', me.name, t, (e.projName ? e.projName + ' · ' : '') + e.cat + ' · ' + e.task, dev);
       return out_({ ok: true, entry: e });
     }
@@ -269,7 +307,7 @@ function doPost(e) {
     }
     if (r.action === 'savePlan') {
       const date = isDate_(r.date) ? r.date : t; if (date < t) return out_({ ok: false, err: 'past' });
-      const items = (r.items || []).slice(0, 15).map(x => ({ proj: str_(x.proj, 20), projName: str_(x.projName, 80), cat: cfg.cats.indexOf(x.cat) >= 0 ? x.cat : 'Other', task: str_(x.task, 200), est: Math.max(0, Math.min(720, Number(x.est) || 0)) })).filter(x => x.task || x.projName);
+      const items = (r.items || []).slice(0, 15).map(x => ({ proj: str_(x.proj, 20), projName: str_(x.projName, 80), cat: cfg.cats.indexOf(x.cat) >= 0 ? x.cat : 'Other', task: str_(x.task, 200), est: Math.max(0, Math.min(720, Number(x.est) || 0)), moved: !!x.moved, from: isDate_(x.from) ? x.from : '' })).filter(x => x.task || x.projName);
       if (!items.length) return out_({ ok: false, err: 'empty' });
       const s = sheet_('Plans', PLH); const key = me.name + '|' + date; const v = s.getDataRange().getValues(); let row = -1, old = null;
       for (let i = 1; i < v.length; i++) if (v[i][0] === key) { row = i + 1; try { old = JSON.parse(v[i][8]); } catch (x) {} break; }
@@ -279,12 +317,91 @@ function doPost(e) {
       audit_(by, old ? 'Plan updated' : (ontime ? 'Plan sent' : 'Plan sent late'), me.name, date, items.length + ' tasks', dev);
       return out_({ ok: true, plan: p });
     }
+    const canAssign = role === 'admin' || cfg.assign.indexOf(me.name) >= 0;
+    const scopeOk = target => role === 'admin' || (canAssign && target && target.div === me.div);
+    if (r.action === 'saveTask') { // create (assigners) or edit an assigned task
+      const x = r.task || {};
+      const base = { title: str_(x.title, 200).trim(), note: str_(x.note, 500), proj: str_(x.proj, 20), projName: str_(x.projName, 80), cat: cfg.cats.indexOf(x.cat) >= 0 ? x.cat : '',
+        due: isDate_(x.due) ? x.due : t, dueTime: isHM_(x.dueTime) ? x.dueTime : '', prio: x.prio === 'urgent' ? 'urgent' : 'normal', team: str_(x.team, 40), teamName: str_(x.teamName, 80) };
+      if (!base.title) return out_({ ok: false, err: 'empty' });
+      const teams = base.team ? readJ_('Team projects', GH) : []; const team = teams.find(g => g.id === base.team);
+      const inTeam = n => team && ((team.members || []).indexOf(n) >= 0 || team.lead === n);
+      const teamBoss = team && (role === 'admin' || team.by === me.name || team.lead === me.name);
+      if (x.id) {
+        const all = readJ_('Tasks', TH); const o = all.find(k => k.id === x.id); if (!o) return out_({ ok: false, err: 'bad' });
+        if (!(role === 'admin' || o.by === me.name || teamBoss)) return out_({ ok: false, err: 'own' });
+        Object.assign(o, base, { updated: ts }); putJ_('Tasks', TH, o, taskRow_);
+        audit_(by, 'Task edited', o.to, o.due, o.title, dev); delete o.row; return out_({ ok: true, tasks: [o] });
+      }
+      const names = (Array.isArray(x.to) ? x.to : [x.to]).map(n => str_(n, 80)).filter(Boolean).slice(0, 40);
+      if (!names.length) return out_({ ok: false, err: 'who' });
+      const made = [], grp = names.length > 1 ? newId_() : '';
+      for (const n of names) {
+        const p = ppl.find(q => q.name === n); if (!p) return out_({ ok: false, err: 'who' });
+        const allowed = n === me.name || scopeOk(p) || (teamBoss && inTeam(n)) || (canAssign && inTeam(n) && inTeam(me.name));
+        if (!allowed) return out_({ ok: false, err: 'scope', who: n });
+        const o = Object.assign({}, base, { id: newId_() + made.length, grp: grp, to: n, div: p.div, by: me.name, st: 'open', created: ts, updated: ts, seen: n === me.name ? ts : '' });
+        putJ_('Tasks', TH, o, taskRow_); made.push(o);
+        audit_(by, 'Task assigned', n, o.due, (o.teamName ? o.teamName + ' · ' : '') + o.title + (o.prio === 'urgent' ? ' (urgent)' : ''), dev);
+      }
+      return out_({ ok: true, tasks: made });
+    }
+    if (r.action === 'taskSt') { // assignee (or assigner) changes status / moves the task
+      const all = readJ_('Tasks', TH); const o = all.find(k => k.id === r.id); if (!o) return out_({ ok: false, err: 'bad' });
+      const boss = role === 'admin' || o.by === me.name;
+      if (!(o.to === me.name || boss)) return out_({ ok: false, err: 'own' });
+      const st = String(r.st || '');
+      if (st === 'tomorrow') { o.due = addDays_(o.due < t ? t : o.due, 1); o.moved = (o.moved || 0) + 1; if (o.st === 'done') o.st = 'open'; audit_(by, 'Task moved to next day', o.to, o.due, o.title, dev); }
+      else if (st === 'delete') { if (!boss) return out_({ ok: false, err: 'own' }); o.st = 'deleted'; audit_(by, 'Task removed', o.to, o.due, o.title, dev); }
+      else if (['open', 'progress', 'done'].indexOf(st) >= 0) { o.st = st; o.doneAt = st === 'done' ? ts : ''; audit_(by, st === 'done' ? 'Task done' : st === 'progress' ? 'Task started' : 'Task reopened', o.to, o.due, o.title, dev); }
+      else return out_({ ok: false, err: 'bad' });
+      o.updated = ts; putJ_('Tasks', TH, o, taskRow_); delete o.row; return out_({ ok: true, task: o });
+    }
+    if (r.action === 'saveTeam') { // team / special project
+      if (!canAssign) return out_({ ok: false, err: 'admin' });
+      const x = r.team || {}; const all = readJ_('Team projects', GH);
+      const members = (x.members || []).map(n => str_(n, 80)).filter(n => ppl.some(p => p.name === n)).slice(0, 40);
+      const g0 = { name: str_(x.name, 80).trim(), proj: str_(x.proj, 20), projName: str_(x.projName, 80), from: isDate_(x.from) ? x.from : t, to: isDate_(x.to) ? x.to : (isDate_(x.from) ? x.from : t),
+        members: members, lead: members.indexOf(x.lead) >= 0 ? x.lead : '', note: str_(x.note, 500), closed: !!x.closed };
+      if (!g0.name || !members.length) return out_({ ok: false, err: 'empty' });
+      if (g0.to < g0.from) g0.to = g0.from;
+      let g;
+      if (x.id) {
+        g = all.find(k => k.id === x.id); if (!g) return out_({ ok: false, err: 'bad' });
+        if (!(role === 'admin' || g.by === me.name || g.lead === me.name)) return out_({ ok: false, err: 'own' });
+        if (x.deleted) { g.deleted = true; g.updated = ts; putJ_('Team projects', GH, g, teamRow_); audit_(by, 'Team project deleted', '', '', g.name, dev); return out_({ ok: true }); }
+        Object.assign(g, g0, { updated: ts }); audit_(by, 'Team project updated', '', g.from, g.name + ' · ' + members.length + ' members', dev);
+      } else {
+        g = Object.assign(g0, { id: 'G' + newId_(), by: me.name, created: ts, updated: ts }); audit_(by, 'Team project created', '', g.from, g.name + ' · ' + members.length + ' members', dev);
+      }
+      putJ_('Team projects', GH, g, teamRow_); delete g.row; return out_({ ok: true, team: g });
+    }
+    if (r.action === 'comment') {
+      const text = str_(r.text, 1000).trim(); if (!text) return out_({ ok: false, err: 'empty' });
+      let to = '', title = '', refType = r.refType === 'task' ? 'task' : 'entry';
+      if (refType === 'task') { const o = readJ_('Tasks', TH).find(k => k.id === r.ref); if (!o) return out_({ ok: false, err: 'bad' }); to = o.to === me.name ? o.by : o.to; title = o.title;
+        if (!(o.to === me.name || o.by === me.name || role === 'admin' || scopeOk(person_(ppl, o.to)))) return out_({ ok: false, err: 'own' }); }
+      else { const e = findEntry_(r.ref); if (!e) return out_({ ok: false, err: 'bad' }); title = (e.projName ? e.projName + ' · ' : '') + e.task;
+        const prev = readJ_('Comments', MH).filter(c => c.ref === r.ref && c.by !== me.name).pop();
+        to = e.who === me.name ? (prev ? prev.by : '') : e.who;
+        if (!(e.who === me.name || role === 'admin' || scopeOk(person_(ppl, e.who)))) return out_({ ok: false, err: 'own' }); }
+      const c = { id: 'C' + newId_(), t: ts, by: me.name, to: to, ref: str_(r.ref, 40), refType: refType, refTitle: str_(title, 120), text: text, seen: '' };
+      putJ_('Comments', MH, c, comRow_); audit_(by, 'Comment', to, '', title + ': ' + text, dev);
+      return out_({ ok: true, comment: c });
+    }
+    if (r.action === 'seen') { // mark my new tasks and comments as seen
+      const ids = (r.ids || []).map(String); let n = 0;
+      readJ_('Comments', MH).filter(c => c.to === me.name && !c.seen && ids.indexOf(c.id) >= 0).forEach(c => { c.seen = ts; putJ_('Comments', MH, c, comRow_); n++; });
+      readJ_('Tasks', TH).filter(k => k.to === me.name && !k.seen && ids.indexOf(k.id) >= 0).forEach(k => { k.seen = ts; putJ_('Tasks', TH, k, taskRow_); n++; });
+      return out_({ ok: true, n: n });
+    }
     if (role !== 'admin') return out_({ ok: false, err: 'admin' });
     if (r.action === 'saveCfg') {
       if (Array.isArray(r.cats)) { const c = r.cats.map(x => str_(x, 40).trim()).filter(Boolean); if (c.indexOf('Other') < 0) c.push('Other'); writeCfg_('cats', c.slice(0, 60)); }
       if (isHM_(r.due)) writeCfg_('due', r.due);
       if (r.off && typeof r.off === 'object') writeCfg_('off', r.off);
       if (Array.isArray(r.habits)) writeCfg_('habits', r.habits.map(x => str_(x, 80)));
+      if (Array.isArray(r.assign)) writeCfg_('assign', r.assign.map(x => str_(x, 80)));
       audit_(by, 'Settings changed', '', '', str_(r.what || '', 300), dev);
       return out_({ ok: true });
     }
