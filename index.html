@@ -365,7 +365,7 @@ function rangeFor(k,o){
 }
 function days(a,b){const r=[];for(let d=a;d<=b;d=addD(d,1))r.push(d);return r}
 function canAssignTo(n){if(!D||!D.canAssign)return false;if(ROLE==='admin')return true;const p=person(n),m=me();return n===ME||(m&&p.div===m.div)||D.teams.some(g=>!g.closed&&(g.lead===ME||g.by===ME||((g.members||[]).indexOf(ME)>=0))&&(g.members||[]).indexOf(n)>=0)}
-const rank=p=>/manager/i.test(p.pos||'')?0:/lead/i.test(p.pos||'')?1:2;
+const rank=p=>/manager/i.test(p.pos||'')?0:p.type==='Temporary'?2:1;
 const staffSort=(a,b)=>DIVS.indexOf(a.div)-DIVS.indexOf(b.div)||rank(a)-rank(b)||a.name.localeCompare(b.name);
 const isOn=n=>!!(D&&D.pres&&D.pres.online.indexOf(n)>=0);
 function agoLab(n){if(!D||!D.pres)return'';if(isOn(n))return'Online now';const t=D.pres.seen[n];if(!t)return'Never logged in';const m=Math.round((D.pres.now-t)/60000);if(m<60)return'Seen '+Math.max(1,m)+' min ago';const h=Math.round(m/60);if(h<24)return'Seen '+h+'h ago';const d=new Date(t+4*3600e3).toISOString();return'Seen '+dLab(d.slice(0,10))+' '+d.slice(11,16)}
