@@ -196,6 +196,7 @@ table.t{width:100%;border-collapse:collapse;font-size:14px;background:#fff}
    <div class="brand"><div class="mark">V</div><div><h1>Vibes Activity Tracker 2027<span class="test">TEST</span></h1><p>Project Delivery · Samir@vibes.ae</p></div></div>
    <div class="who">
     <span class="sgn">Signed in as <b id="whoName"></b></span><span class="acc" id="whoRole"></span>
+    <button id="onl" class="hide" title="Who is online" style="color:#fff">● 0 online</button>
     <button class="bell" id="bell" title="New tasks and comments">🔔<i id="bellN" class="hide">0</i></button>
     <button id="guideBtn">Guide</button>
     <button id="newTab" class="sgn" title="Open a second login in a new tab">New tab login</button>
@@ -292,6 +293,7 @@ $('newTab').onclick=()=>window.open(location.pathname+'?solo=1','_blank');
 $('guideBtn').onclick=()=>{TAB='guide';drawTabs();render()};
 $('bell').onclick=()=>openInbox();
 $('assignBtn').onclick=()=>openAssign({});
+$('onl').onclick=()=>openOnline();
 
 async function enter(){
  gate('app');$('main').innerHTML='<div class="empty"><span class="spin"></span> Loading…</div>';
@@ -314,6 +316,7 @@ function drawTabs(){
  const n=myUnseen().length;const cur=TAB==='plan'?'day':TAB;
  $('tabs').innerHTML=tabList().map(t=>`<button data-t="${t[0]}" class="${t[0]===cur?'on':''}">${t[1]}${t[0]==='day'&&n?`<i>${n}</i>`:''}</button>`).join('');
  $('assignBtn').classList.toggle('hide',!(D&&D.canAssign));
+ const op=$('onl');if(D&&D.pres){const k=D.pres.online.length;op.classList.remove('hide');op.innerHTML='<span style="color:#3ddc84">●</span> '+k+' online'}else op.classList.add('hide');
  $('bellN').textContent=n;$('bellN').classList.toggle('hide',!n);$('bell').classList.toggle('hide',ROLE==='view');
 }
 $('tabs').onclick=e=>{const b=e.target.closest('button[data-t]');if(!b)return;TAB=b.dataset.t;history.replaceState(null,'','#'+TAB);drawTabs();render();window.scrollTo(0,0)};
@@ -362,6 +365,11 @@ function rangeFor(k,o){
 }
 function days(a,b){const r=[];for(let d=a;d<=b;d=addD(d,1))r.push(d);return r}
 function canAssignTo(n){if(!D||!D.canAssign)return false;if(ROLE==='admin')return true;const p=person(n),m=me();return n===ME||(m&&p.div===m.div)||D.teams.some(g=>!g.closed&&(g.lead===ME||g.by===ME||((g.members||[]).indexOf(ME)>=0))&&(g.members||[]).indexOf(n)>=0)}
+const rank=p=>/manager/i.test(p.pos||'')?0:/lead/i.test(p.pos||'')?1:2;
+const staffSort=(a,b)=>DIVS.indexOf(a.div)-DIVS.indexOf(b.div)||rank(a)-rank(b)||a.name.localeCompare(b.name);
+const isOn=n=>!!(D&&D.pres&&D.pres.online.indexOf(n)>=0);
+function agoLab(n){if(!D||!D.pres)return'';if(isOn(n))return'Online now';const t=D.pres.seen[n];if(!t)return'Never logged in';const m=Math.round((D.pres.now-t)/60000);if(m<60)return'Seen '+Math.max(1,m)+' min ago';const h=Math.round(m/60);if(h<24)return'Seen '+h+'h ago';const d=new Date(t+4*3600e3).toISOString();return'Seen '+dLab(d.slice(0,10))+' '+d.slice(11,16)}
+const presTag=n=>D&&D.pres?(isOn(n)?'<span class="chip ok" style="font-size:11px;padding:1px 7px">● Online</span>':`<span class="muted" style="font-size:11.5px">${esc(agoLab(n))}</span>`):'';
 const teamBoss=g=>ROLE==='admin'||g.by===ME||g.lead===ME;
 
 // ---------- render ----------
@@ -654,13 +662,13 @@ function vTeam(){
  <div class="kpi"><div class="v">${urg}</div><div class="l">Last-minute work</div></div><div class="kpi"><div class="v" style="color:${late?'var(--bad)':'inherit'}">${late}</div><div class="l">Added next day</div></div></div>`;
  h+=`<div class="panel"><h3>By person</h3><div class="tw"><table class="t"><thead><tr><th>Name</th><th>${single?'Plan sent at':'Plans on time'}</th><th class="num">Hours</th><th class="num">Activities</th><th>${single?'Working on now / last activity':'Days with work'}</th><th class="num">Tasks done</th><th class="num">Last-minute</th><th class="num">Added next day</th></tr></thead><tbody>`;
  (o.div==='All'?DIVS:[o.div]).forEach(dv=>{
-  const pp=ppl.filter(p=>p.div===dv).sort((x,y)=>(es.some(e=>e.who===x.name)-es.some(e=>e.who===y.name))||x.name.localeCompare(y.name));if(!pp.length)return;
+  const pp=ppl.filter(p=>p.div===dv).sort((x,y)=>(es.some(e=>e.who===x.name)-es.some(e=>e.who===y.name))||rank(x)-rank(y)||x.name.localeCompare(y.name));if(!pp.length)return;
   if(o.div==='All')h+=`<tr class="div"><td colspan="8">${dv}</td></tr>`;
   pp.forEach(p=>{const pe=es.filter(e=>e.who===p.name);const pm=pe.reduce((s,e)=>s+entryMins(e),0);const pp2=pls.filter(x=>x.who===p.name);const rn=pe.find(e=>e.st==='running');const tks=tk.filter(k=>k.to===p.name);
    const plan=single?(pp2[0]?(pp2[0].ontime?`<span class="chip ok">${pp2[0].sub.slice(11,16)}</span>`:`<span class="chip warn">Late ${pp2[0].sub.slice(11,16)}</span>`):(a<D.today||D.now>D.cfg.due?'<span class="chip bad">Not sent</span>':'<span class="chip">Not yet</span>')):`${pp2.filter(x=>x.ontime).length}/${pp2.length} sent`;
    const last=pe.filter(e=>e.st!=='running').sort((x,y)=>(y.end||'').localeCompare(x.end||''))[0];
    const now=single?(rn?`<span class="chip bk">● <span data-since="${rn.start}" data-d="${rn.date}"></span></span> ${esc(rn.task)} <span class="muted">· ${esc(rn.projName||'General')}</span>`:(last?`<span class="muted">Last: ${esc(last.task)} (until ${last.end})</span>`:'<span class="chip bad">Nothing recorded yet</span>')):new Set(pe.map(e=>e.date)).size+' of '+dlist.length;
-   h+=`<tr class="${pe.length?'':'none'}"><td><button class="link" data-tl="${esc(p.name)}">${esc(p.name)}</button><div class="muted" style="font-size:12px">${esc(p.pos||'')}${p.type==='Temporary'?' · Temp':''}</div></td><td>${plan}</td><td class="num">${fmtH(pm)}</td><td class="num">${pe.length}</td><td>${now}</td><td class="num">${tks.length?tks.filter(k=>k.st==='done').length+'/'+tks.length:''}</td><td class="num">${pe.filter(e=>e.urgent).length||''}</td><td class="num" style="color:var(--bad)">${pe.filter(e=>e.late).length||''}</td></tr>`});
+   h+=`<tr class="${pe.length?'':'none'}"><td><button class="link" data-tl="${esc(p.name)}">${esc(p.name)}</button><div class="muted" style="font-size:12px">${esc(p.pos||'')}${p.type==='Temporary'?' · Temp':''}</div>${D.pres?'<div style="margin-top:3px">'+presTag(p.name)+'</div>':''}</td><td>${plan}</td><td class="num">${fmtH(pm)}</td><td class="num">${pe.length}</td><td>${now}</td><td class="num">${tks.length?tks.filter(k=>k.st==='done').length+'/'+tks.length:''}</td><td class="num">${pe.filter(e=>e.urgent).length||''}</td><td class="num" style="color:var(--bad)">${pe.filter(e=>e.late).length||''}</td></tr>`});
  });
  h+=`</tbody></table></div></div>`;
  const byCat={},byProj={};es.forEach(e=>{const m=entryMins(e);byCat[e.cat]=(byCat[e.cat]||0)+m;const k=e.projName||'General / no project';byProj[k]=(byProj[k]||0)+m});
@@ -678,8 +686,8 @@ function vPerson(){
  let segs='';es.forEach(e=>{const s=toMin(e.start);let en=e.st==='running'?nowMin():toMin(e.end);if(en<s)en+=1440;segs+=`<div class="s" title="${esc(e.start+'–'+(e.end||'now')+' '+e.cat+': '+e.task)}" style="left:${pos(s)}%;width:${Math.max(.4,pos(en)-pos(s))}%;background:${catCol(e.cat)};${e.late?'outline:2px dashed var(--bad);outline-offset:-2px':''}"></div>`});
  let hrs='',lab='';for(let x=6;x<=24;x+=2){hrs+=`<div class="h" style="left:${pos(x*60)}%"></div>`;lab+=`<span style="left:${pos(x*60)}%">${pad(x%24)}:00</span>`}
  const tot=es.reduce((s,e)=>s+entryMins(e),0);const cats=[...new Set(es.map(e=>e.cat))];
- let h=`<div class="panel"><div class="ph"><h2 style="margin:0">${esc(p.name)}</h2><span class="muted">${esc(p.div)} · ${esc(p.pos||'')}</span><span class="sp"></span>
- <select id="lWho" style="width:auto">${DIVS.map(dv=>`<optgroup label="${dv}">${D.people.filter(x=>x.track&&x.div===dv).sort((x,y)=>x.name.localeCompare(y.name)).map(x=>`<option ${x.name===o.who?'selected':''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+ let h=`<div class="panel"><div class="ph"><h2 style="margin:0">${esc(p.name)}</h2><span class="muted">${esc(p.div)} · ${esc(p.pos||'')}</span>${presTag(p.name)}<span class="sp"></span>
+ <select id="lWho" style="width:auto">${DIVS.map(dv=>`<optgroup label="${dv}">${D.people.filter(x=>x.track&&x.div===dv).sort(staffSort).map(x=>`<option ${x.name===o.who?'selected':''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select>
  <button class="ib" id="lPrev">‹</button><input type="date" id="lDate" value="${d}" max="${D.today}" style="width:auto"><button class="ib" id="lNext" ${d>=D.today?'disabled':''}>›</button>
  ${canAssignTo(o.who)?`<button class="btn li sm" id="lAssign">+ Assign task to ${esc(first(o.who))}</button>`:''}</div>
  <div class="row">${pl?(pl.ontime?`<span class="chip ok">Plan sent ${tsLab(pl.sub)}</span>`:`<span class="chip warn">Plan sent late ${tsLab(pl.sub)}</span>`):'<span class="chip bad">No plan</span>'}<span class="chip">${fmtM(tot)} recorded</span><span class="chip">${es.length} activities</span>${es.filter(e=>e.late).length?`<span class="chip bad">${es.filter(e=>e.late).length} added next day</span>`:''}</div>
@@ -703,7 +711,7 @@ function openAssign(pre){
   modal(`<h2>Assign a task</h2><p class="lead">They will see it at the top of their day with a 🔔 notification.</p>
   ${myTeams.length?`<div class="lbl">Team project <span class="muted">(optional)</span></div><select id="aTeam"><option value="">None – normal task</option>${myTeams.map(x=>`<option value="${x.id}" ${x.id===st.team?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:''}
   <div class="lbl">Who? <span class="muted">(tap one or more)</span></div>
-  ${(g?[null]:DIVS).map(dv=>{const l=pool.filter(p=>!dv||p.div===dv);return l.length?`${dv?`<div class="muted" style="margin:8px 0 4px;font-weight:600">${dv}</div>`:''}<div class="opts">${l.sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<button type="button" class="opt ${st.to.has(p.name)?'on':''}" data-to="${esc(p.name)}">${esc(p.name)}${p.type==='Temporary'?' <span style="opacity:.6">· Temp</span>':''}</button>`).join('')}</div>`:''}).join('')||'<div class="muted">No people available.</div>'}
+  ${(g?[null]:DIVS).map(dv=>{const l=pool.filter(p=>!dv||p.div===dv);return l.length?`${dv?`<div class="muted" style="margin:8px 0 4px;font-weight:600">${dv}</div>`:''}<div class="opts">${l.sort(staffSort).map(p=>`<button type="button" class="opt ${st.to.has(p.name)?'on':''}" data-to="${esc(p.name)}">${esc(p.name)}${p.type==='Temporary'?' <span style="opacity:.6">· Temp</span>':''}</button>`).join('')}</div>`:''}).join('')||'<div class="muted">No people available.</div>'}
   <div class="lbl">Task</div><input type="text" id="aT" maxlength="200" value="${esc(kv.title)}" placeholder="e.g. Send the final roster to the client">
   <div class="lbl">Due</div><div class="opts"><button type="button" class="opt ${st.dueMode==='today'?'on':''}" data-due="today">Today</button><button type="button" class="opt ${st.dueMode==='tom'?'on':''}" data-due="tom">Tomorrow</button><button type="button" class="opt ${st.dueMode==='date'?'on':''}" data-due="date">Pick a date…</button></div>
   <div class="f2" style="margin-top:8px">${st.dueMode==='date'?`<label class="field"><span>Date</span><input type="date" id="aDate" value="${st.due}" min="${D.today}"></label>`:'<div></div>'}<label class="field"><span>By what time <span class="muted">(optional)</span></span><input type="time" id="aTime" value="${kv.time}"></label></div>
@@ -752,6 +760,13 @@ function openThread(kind,ref){
  markSeen(coms.filter(c=>c.to===ME&&!c.seen).map(c=>c.id));
 }
 async function markSeen(ids){ids=ids.filter(Boolean);if(!ids.length||ROLE==='view')return;try{await call({action:'seen',ids});ids.forEach(i=>{const t=D.tasks.find(x=>x.id===i);if(t)t.seen='y';const c=D.comments.find(x=>x.id===i);if(c)c.seen='y'});lastUnseen=myUnseen().length;drawTabs()}catch(e){}}
+function openOnline(){
+ const ppl=D.people.filter(p=>p.track||p.name===ME||D.pres.seen[p.name]).sort((a,b)=>(isOn(b.name)-isOn(a.name))||((D.pres.seen[b.name]||0)-(D.pres.seen[a.name]||0))||a.name.localeCompare(b.name));
+ modal(`<h2>Who's online</h2><p class="lead">${D.pres.online.length} using the tracker right now · last time seen for everyone else</p>
+ <div class="tw" style="max-height:60vh"><table class="t"><thead><tr><th>Name</th><th>Division</th><th>Status</th></tr></thead><tbody>${ppl.map(p=>`<tr><td><button class="link" data-tl="${esc(p.name)}">${esc(p.name)}</button></td><td>${esc(p.div)}</td><td>${presTag(p.name)}</td></tr>`).join('')}</tbody></table></div>
+ <div class="mfoot"><button class="btn gh sm" id="tClose">Close</button></div>`);
+ $('tClose').onclick=closeModal;document.querySelectorAll('#modal [data-tl]').forEach(b=>b.onclick=()=>{closeModal();goPerson(b.dataset.tl)});
+}
 function openInbox(){
  const u=myUnseen();const recent=D.tasks.filter(t=>t.to===ME&&t.by!==ME&&t.st!=='done').slice(-10).reverse();
  modal(`<h2>🔔 Notifications</h2><p class="lead">${u.length?u.length+' new':'Nothing new'}</p>
@@ -797,7 +812,7 @@ function openTeam(g){
   <div class="lbl">Linked project <span class="muted">(optional)</span></div>${projPicker(st.proj,st.projName)}
   <div class="f2"><label class="field"><span>From</span><input type="date" id="gF" value="${kv.from}"></label><label class="field"><span>To</span><input type="date" id="gT" value="${kv.to}"></label></div>
   <div class="lbl">Team members <span class="muted">(any division)</span></div>
-  ${DIVS.map(dv=>`<div class="muted" style="margin:8px 0 4px;font-weight:600">${dv}</div><div class="opts">${D.people.filter(p=>p.track&&p.div===dv).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<button type="button" class="opt ${st.members.has(p.name)?'on':''}" data-mem="${esc(p.name)}">${esc(p.name)}</button>`).join('')}</div>`).join('')}
+  ${DIVS.map(dv=>`<div class="muted" style="margin:8px 0 4px;font-weight:600">${dv}</div><div class="opts">${D.people.filter(p=>p.track&&p.div===dv).sort(staffSort).map(p=>`<button type="button" class="opt ${st.members.has(p.name)?'on':''}" data-mem="${esc(p.name)}">${esc(p.name)}</button>`).join('')}</div>`).join('')}
   <div class="lbl">Team lead <span class="muted">(can add tasks for the team)</span></div><select id="gL"><option value="">No lead</option>${[...st.members].sort().map(n=>`<option ${n===st.lead?'selected':''}>${esc(n)}</option>`).join('')}</select>
   <div class="lbl">Note <span class="muted">(optional)</span></div><textarea id="gNo" maxlength="500">${esc(kv.note)}</textarea>
   <div class="err" id="gErr"></div>
@@ -821,7 +836,7 @@ function vReports(){
 }
 function vHab(){
  const o=UI.hab;const [a,b]=rangeFor(o.range,o);const dl=days(a,b);const work=dl.filter(d=>dow(d)!==0);
- const ppl=D.people.filter(p=>p.track&&(o.div==='All'||p.div===o.div)).sort((x,y)=>DIVS.indexOf(x.div)-DIVS.indexOf(y.div)||x.name.localeCompare(y.name));
+ const ppl=D.people.filter(p=>p.track&&(o.div==='All'||p.div===o.div)).sort(staffSort);
  let h=`<div class="panel"><h2>Reporting habits</h2><div class="muted" style="margin-bottom:10px">How well each person keeps the tracker up to date. Working days counted: Mon–Sat (${work.length}). Coming next: leave, OFF and onsite days taken from the Team Schedule.</div>
  <div class="ft">${rangeBar(o,'hab')}</div><div class="ft" style="margin-top:10px">${divTabs(o)}</div></div>
  <div class="panel"><div class="tw"><table class="t"><thead><tr><th>Name</th><th>Division</th><th class="num">Days with work</th><th class="num">Plans on time</th><th class="num">Plans late</th><th class="num">No plan</th><th class="num">Recorded live</th><th class="num">Added next day</th><th class="num">Typed in after (avg)</th><th class="num">Tasks done</th></tr></thead><tbody>`;
@@ -852,12 +867,12 @@ function vAud(){
 // ===== Settings =====
 function vSet(){
  const c=D.cfg;const off=c.off||{};const asg=c.assign||[];
- const ppl=D.people.filter(p=>DIVS.indexOf(p.div)>=0).sort((a,b)=>DIVS.indexOf(a.div)-DIVS.indexOf(b.div)||a.name.localeCompare(b.name));
+ const ppl=D.people.filter(p=>DIVS.indexOf(p.div)>=0).sort(staffSort);
  const pinBox=(k,l)=>`<div class="field"><span>${l}</span><div class="pinrow"><input type="password" id="pn${k}" autocomplete="new-password" placeholder="New PIN"><button class="eye" data-eye="pn${k}" type="button">Show</button><button class="btn sm" data-pin="${k}">Save</button></div></div>`;
  let h=`<div class="panel"><h2>Settings</h2><p class="muted" style="margin:0">Admin only. Changes apply to the test version only.</p></div>
  <div class="panel"><div class="ph"><h3 style="margin:0">Staff</h3><span class="chip">Names come from the Team Schedule 2027 (read only)</span><span class="sp"></span><button class="btn gh sm" id="sRef">Refresh staff & projects</button></div>
  <p class="muted">There's one staff list to maintain, in the schedule. Here you choose who is tracked, who can assign tasks and who sees Reports. Managers assign to staff in their own division and to their team projects; you can assign to everyone.</p>
- <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Division</th><th>Position</th><th>Type</th><th>Tracked</th><th>Can assign tasks</th><th>Sees Reports</th></tr></thead><tbody>${ppl.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.div)}</td><td>${esc(p.pos)}</td><td>${esc(p.type)}</td><td><button class="toggle ${off[p.id]?'':'on'}" data-trk="${esc(p.id)}" aria-label="Tracked"></button></td><td><button class="toggle ${asg.indexOf(p.name)>=0?'on':''}" data-asg="${esc(p.name)}" aria-label="Can assign"></button></td><td><button class="toggle ${c.habits.indexOf(p.name)>=0?'on':''}" data-hab="${esc(p.name)}" aria-label="Reports"></button></td></tr>`).join('')}</tbody></table></div></div>
+ <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Division</th><th>Position</th><th>Type</th><th>Last seen</th><th>Tracked</th><th>Can assign tasks</th><th>Sees Reports</th></tr></thead><tbody>${ppl.map((p,i)=>`${i===0||ppl[i-1].div!==p.div?`<tr class="div"><td colspan="8">${esc(p.div)}</td></tr>`:''}<tr><td>${rank(p)===0?'<b>'+esc(p.name)+'</b> <span class="chip pu">Manager</span>':esc(p.name)}</td><td>${esc(p.div)}</td><td>${esc(p.pos)}</td><td>${esc(p.type)}</td><td>${presTag(p.name)}</td><td><button class="toggle ${off[p.id]?'':'on'}" data-trk="${esc(p.id)}" aria-label="Tracked"></button></td><td><button class="toggle ${asg.indexOf(p.name)>=0?'on':''}" data-asg="${esc(p.name)}" aria-label="Can assign"></button></td><td><button class="toggle ${c.habits.indexOf(p.name)>=0?'on':''}" data-hab="${esc(p.name)}" aria-label="Reports"></button></td></tr>`).join('')}</tbody></table></div></div>
  <div class="grid2e"><div class="panel"><h3>PINs</h3><p class="muted" style="margin-top:0">Only you can change PINs. Type the new PIN yourself and press Save. Use PINs that are not used in any live app.</p>
  ${pinBox('ADMIN','Admin (you)')}${pinBox('FULL','Full-time staff')}${pinBox('TEMP','Temporary staff')}${pinBox('VIEW','View only')}</div>
  <div><div class="panel"><h3>Morning plan</h3><label class="field"><span>Due by</span><input type="time" id="sDue" value="${c.due}" style="width:auto"></label><p class="muted">The day never closes: late-night work counts for the day it started.</p><button class="btn sm" id="sDueGo">Save time</button></div>

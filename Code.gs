@@ -214,6 +214,19 @@ function seed_(by) {
   audit_(by, 'Sample data loaded', '', '', rows.length + ' activities, ' + plans.length + ' plans', '');
   return rows.length;
 }
+// online presence: who used the app in the last ~70 seconds, and when each person was last seen
+function seen_(name, role, P) {
+  if (!name) return; const c = CacheService.getScriptCache(), now = Date.now();
+  c.put('p_' + name, JSON.stringify({ t: now, role: role }), 180);
+  if (!c.get('l_' + name)) { P.setProperty('ls_' + name, String(now)); c.put('l_' + name, '1', 120); }
+}
+function online_(P) {
+  const all = P.getProperties(), names = Object.keys(all).filter(k => k.indexOf('ls_') === 0).map(k => k.slice(3));
+  const got = names.length ? CacheService.getScriptCache().getAll(names.map(n => 'p_' + n)) : {};
+  const now = Date.now(), on = [], seen = {};
+  names.forEach(n => { seen[n] = Number(all['ls_' + n]) || 0; const v = got['p_' + n]; if (v) { try { const o = JSON.parse(v); if (now - o.t < 70000) on.push(n); seen[n] = Math.max(seen[n], o.t); } catch (e) {} } });
+  return { online: on, seen: seen, now: now };
+}
 function person_(ppl, n) { return ppl.find(p => p.name === n); }
 function hm2m_(h) { return +h.slice(0, 2) * 60 + +h.slice(3); }
 function planRow_(p) { return [p.who + '|' + p.date, p.who, p.div || '', p.date, p.sub, p.ontime ? 'Yes' : 'Late', p.items.length, p.items.reduce((a, b) => a + (Number(b.est) || 0), 0), JSON.stringify(p)]; }
@@ -244,6 +257,7 @@ function doPost(e) {
   const me = role === 'view' ? null : allowed.find(p => p.name === r.by);
   if (role !== 'view' && !me) return out_({ ok: false, err: 'who' });
   const by = me ? me.name : 'View only', dev = str_(r.dev, 40);
+  if (me) seen_(me.name, role, P);
   if (r.action === 'load') {
     const from = isDate_(r.from) ? r.from : today_(), to = isDate_(r.to) ? r.to : from;
     const cfg = readCfg_();
@@ -257,6 +271,7 @@ function doPost(e) {
     res.teams = stripRow_(readJ_('Team projects', GH).filter(g => !g.deleted && (!g.closed || g.to >= lo)));
     res.comments = stripRow_(readJ_('Comments', MH).filter(c => c.t.slice(0, 10) >= lo));
     if (role === 'admin') { res.audit = readAudit_(from, to); res.cfg.off = cfg.off; }
+    if (res.canAssign) res.pres = online_(P);
     return out_(res);
   }
   if (role === 'view') return out_({ ok: false, err: 'readonly' });
