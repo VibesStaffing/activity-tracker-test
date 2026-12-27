@@ -61,6 +61,7 @@ main{padding:18px 18px 80px}
 .chip.ok{background:var(--okb);color:#137a3e}.chip.warn{background:var(--warnb);color:#8a4b00}.chip.bad{background:var(--badb);color:#b3172b}.chip.pu{background:var(--pul);color:#6a008c}.chip.bk{background:var(--bk);color:var(--li)}.chip.blue{background:var(--blueb);color:#174f99}
 .grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
 .grid2e{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pingrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}@media(max-width:1000px){.pingrid{grid-template-columns:1fr 1fr}}@media(max-width:560px){.pingrid{grid-template-columns:1fr}}
 @media(max-width:1000px){.grid2,.grid2e{grid-template-columns:1fr}}
 .hello{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 .hello h2{font-size:26px;margin:0;letter-spacing:-.02em}.hello .muted{font-size:14px}
@@ -196,7 +197,7 @@ table.t{width:100%;border-collapse:collapse;font-size:14px;background:#fff}
    <div class="brand"><div class="mark">V</div><div><h1>Vibes Activity Tracker 2027<span class="test">TEST</span></h1><p>Project Delivery · Samir@vibes.ae</p></div></div>
    <div class="who">
     <span class="sgn">Signed in as <b id="whoName"></b></span><span class="acc" id="whoRole"></span>
-    <button id="onl" class="hide" title="Who is online" style="color:#fff">● 0 online</button>
+    <span id="onlWrap"></span>
     <button class="bell" id="bell" title="New tasks and comments">🔔<i id="bellN" class="hide">0</i></button>
     <button id="guideBtn">Guide</button>
     <button id="newTab" class="sgn" title="Open a second login in a new tab">New tab login</button>
@@ -210,6 +211,126 @@ table.t{width:100%;border-collapse:collapse;font-size:14px;background:#fff}
 </div>
 <div id="modal"></div>
 <div id="toast" class="toast hide"></div>
+<script>
+/* ===== Vibes shared: online button + activity history (same in all Vibes apps) ===== */
+(function(){
+const V=window.VA={};
+const rnd=()=>Math.random().toString(36).slice(2);
+V.sid=(Date.now().toString(36)+rnd()+rnd()).replace(/[^a-z0-9]/g,'').slice(0,24);
+V.dev=/iPad|Tablet/i.test(navigator.userAgent)?'Tablet':/iPhone|Android|Mobile/i.test(navigator.userAgent)?'Phone':'Laptop / PC';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const css=`
+.va-onw{position:relative;display:inline-flex;font-family:inherit}
+.va-onb{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#baff00;font:600 13px/1 inherit;cursor:pointer;min-height:0}
+.va-onb[hidden]{display:none}
+.va-onb:hover{border-color:#baff00}
+.va-onb i{width:9px;height:9px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.25)}
+.va-onb.none i{background:#6b7280;box-shadow:none}
+.va-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:999;background:#fff;color:#111;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);width:330px;max-height:70vh;overflow:auto;padding:12px 14px;text-align:left;font-weight:400;font-size:13px}
+.va-pop[hidden]{display:none}
+.va-h{font-weight:700;font-size:14px;margin:2px 0 6px}
+.va-h2{font-weight:700;font-size:12px;color:#6b7378;text-transform:uppercase;letter-spacing:.04em;margin:12px 0 4px}
+.va-r{padding:7px 0;border-top:1px solid #eee;line-height:1.35}
+.va-r b{color:#111}
+.va-role{margin-left:6px;font-size:11px;color:#666;border:1px solid #ddd;border-radius:999px;padding:1px 7px}
+.va-w{font-size:12px;color:#555;margin:2px 0 0 16px}
+.va-ls{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid #f0f0f0}
+.va-ls span{color:#6b7378;white-space:nowrap}
+.va-e{color:#666;padding:6px 0}
+.va-f{font-size:11px;color:#888;border-top:1px solid #eee;padding-top:6px;margin-top:6px}
+.va-d{display:inline-block;width:9px;height:9px;border-radius:50%;background:#c4c4cc;margin-right:6px;vertical-align:middle}
+.va-d.on{background:#22c55e}.va-d.aw{background:#f59e0b}
+.va-card{background:#fff;border:1px solid #e4e6e7;border-radius:14px;padding:18px 20px;margin:14px 0;color:#0b0b0b;font-size:14px}
+.va-card h2{margin:0 0 4px;font-size:19px}
+.va-card .va-sub{color:#6b7378;margin:0 0 12px;font-size:13.5px}
+.va-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px}
+.va-bar label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#6b7378}
+.va-bar select,.va-bar input{height:38px;border:1px solid #e4e6e7;border-radius:10px;padding:0 10px;font:inherit;font-size:14px;background:#fff;color:#0b0b0b;min-width:0}
+.va-btn{height:38px;border:1px solid #e4e6e7;background:#fff;border-radius:10px;padding:0 14px;font:600 13.5px inherit;cursor:pointer;color:#0b0b0b;min-height:0}
+.va-btn.pu{background:#ce00ff;border-color:#ce00ff;color:#fff}
+.va-btn.sm{height:30px;padding:0 10px;font-size:12.5px}
+.va-btn:hover{border-color:#ce00ff}
+.va-sum{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+.va-chip{background:#f4f4f2;border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:600}
+.va-tw{overflow:auto;max-height:65vh;border:1px solid #e4e6e7;border-radius:10px}
+.va-t{width:100%;border-collapse:collapse;font-size:13px}
+.va-t th{position:sticky;top:0;background:#0b0b0b;color:#fff;text-align:left;padding:9px 10px;font-weight:600;white-space:nowrap;border-bottom:2px solid #ce00ff}
+.va-t td{padding:8px 10px;border-top:1px solid #eef0f1;vertical-align:top}
+.va-t tr.va-day td{background:#f4f4f2;font-weight:700;font-size:12.5px}
+.va-t td.va-n{white-space:nowrap}
+.va-what{white-space:pre-wrap;background:#fbf5ff;border-left:3px solid #ce00ff;padding:8px 10px;font-size:12.5px;color:#283338}
+.va-tag{display:inline-block;font-size:11px;border:1px solid #ddd;border-radius:999px;padding:1px 7px;color:#555}
+`;
+const st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
+function ago(ms){const m=Math.round(ms/60000);if(m<1)return'just now';if(m<60)return m+' min ago';const h=Math.round(m/60);if(h<24)return h+' h ago';const d=new Date(Date.now()-ms);return d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+V.ago=ago;
+/* ---- Online button ---- */
+V.onlineHTML='<span class="va-onw"><button class="va-onb none" id="vaOnB" hidden title="Who is in the app now (only you can see this)"><i></i><span id="vaOnN">0 online</span></button><div class="va-pop" id="vaPop" hidden></div></span>';
+let OPT={};
+V.initOnline=function(opt){OPT=opt||{};const b=document.getElementById('vaOnB');if(!b)return;b.onclick=e=>{e.stopPropagation();const p=document.getElementById('vaPop');p.hidden=!p.hidden};
+ document.addEventListener('click',e=>{if(!e.target.closest||!e.target.closest('.va-onw')){const p=document.getElementById('vaPop');if(p)p.hidden=true}})};
+V.hideOnline=function(){const b=document.getElementById('vaOnB'),p=document.getElementById('vaPop');if(b)b.hidden=true;if(p)p.hidden=true};
+V.isOn=function(pres,n){return !!(pres&&pres.online&&pres.online.some(o=>o.name===n&&pres.now-o.t<70000))};
+V.lastSeen=function(pres,n){if(!pres)return'';if(V.isOn(pres,n))return'Online now';const t=pres.seen&&pres.seen[n];return t?'Last seen '+ago(pres.now-t):'Never opened'};
+V.setPres=function(p){const b=document.getElementById('vaOnB');if(!b||!p)return;const me=OPT.me?OPT.me():'';const tabs=OPT.tabs||{},roles=OPT.roles||{};
+ const ot=p.online.filter(o=>o.name!==me),on=ot.filter(o=>!o.away),aw=ot.length-on.length;b.hidden=false;b.classList.toggle('none',!on.length);
+ document.getElementById('vaOnN').textContent=on.length+' online'+(aw?' · '+aw+' away':'');
+ const row=o=>`<div class="va-r"><span class="va-d ${o.away?'aw':'on'}"></span><b>${esc(o.name)}</b>${roles[o.role]?`<span class="va-role">${esc(roles[o.role])}</span>`:''}<div class="va-w">${o.away?'Away (app open in the background)':o.proj?'Editing: '+esc(o.proj):esc(tabs[o.tab]||o.tab||'In the app')}</div></div>`;
+ const names=(OPT.names?OPT.names():[]).concat(Object.keys(p.seen||{})).filter((n,i,a)=>n&&a.indexOf(n)===i&&n!==me&&!ot.some(o=>o.name===n));
+ names.sort((a,c)=>((p.seen[c]||0)-(p.seen[a]||0))||a.localeCompare(c));
+ document.getElementById('vaPop').innerHTML='<div class="va-h">In the app now</div>'+(ot.length?ot.sort((a,c)=>a.away-c.away||a.name.localeCompare(c.name)).map(row).join(''):'<div class="va-e">Nobody else is in the app right now.</div>')+
+  (names.length?'<div class="va-h2">Last seen</div>'+names.map(n=>`<div class="va-ls"><b>${esc(n)}</b><span>${p.seen[n]?ago(p.now-p.seen[n]):'Never opened'}</span></div>`).join(''):'')+
+  '<div class="va-f">Only you can see this · updates every 20 seconds · full history in Settings</div>';
+ if(OPT.after)try{OPT.after(p)}catch(e){}};
+/* ---- Activity history card (Settings) ---- */
+const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const MS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const fd=s=>{const[y,m,d]=s.split('-').map(Number);const x=new Date(y,m-1,d);return WD[x.getDay()]+' '+d+' '+MS[m-1]+' '+y};
+const dur=m=>m<1?'< 1 min':m<60?m+' min':Math.floor(m/60)+' h '+(m%60?m%60+' min':'');
+let H={rows:[],opt:{}};
+V.historyHTML=function(){return `<div class="va-card" id="vaHist"><h2>Activity history</h2><p class="va-sub">Every visit to this app: who opened it, when, for how long, on which device, which pages they used and what they changed. Saved permanently. Only you can see this.</p>
+<div class="va-bar"><label>Person<select id="vaHP"><option value="">Everyone</option></select></label><label>From<input type="date" id="vaHF"></label><label>To<input type="date" id="vaHT"></label>
+<button class="va-btn" data-vaq="0">Today</button><button class="va-btn" data-vaq="6">Last 7 days</button><button class="va-btn" data-vaq="29">Last 30 days</button><button class="va-btn pu" id="vaHGo">Show</button><button class="va-btn" id="vaHX">Export Excel</button></div>
+<div id="vaHOut"><div class="va-e">Loading…</div></div></div>`};
+V.initHistory=function(opt){H.opt=opt;const $=id=>document.getElementById(id);if(!$('vaHist'))return;
+ const names=(opt.names?opt.names():[]).slice().sort((a,b)=>a.localeCompare(b));$('vaHP').innerHTML='<option value="">Everyone</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('');
+ const setQ=n=>{const t=new Date(),f=new Date();f.setDate(t.getDate()-n);$('vaHF').value=dk(f);$('vaHT').value=dk(t)};
+ if(!H.f){setQ(6)}else{$('vaHF').value=H.f;$('vaHT').value=H.t;$('vaHP').value=H.p||''}
+ document.querySelectorAll('[data-vaq]').forEach(b=>b.onclick=()=>{setQ(+b.dataset.vaq);V.loadHistory()});
+ $('vaHGo').onclick=()=>V.loadHistory();$('vaHP').onchange=()=>V.loadHistory();$('vaHX').onclick=()=>V.exportHistory();
+ V.loadHistory()};
+V.loadHistory=async function(){const $=id=>document.getElementById(id);H.f=$('vaHF').value;H.t=$('vaHT').value;H.p=$('vaHP').value;$('vaHOut').innerHTML='<div class="va-e">Loading…</div>';
+ let r;try{r=await H.opt.call({action:'activity',from:H.f,to:H.t,name:H.p})}catch(e){r=null}
+ if(!r||!r.ok){$('vaHOut').innerHTML='<div class="va-e">Could not load the history. Please try again.</div>';return}
+ H.rows=r.rows;const tabs=H.opt.tabs||{},roles=H.opt.roles||{};
+ const people=new Set(r.rows.map(x=>x.name)),mins=r.rows.reduce((a,x)=>a+x.min,0),chs=r.rows.reduce((a,x)=>a+x.ch,0);
+ const sel=$('vaHP');[...people].forEach(n=>{if(![...sel.options].some(o=>o.value===n)){const o=document.createElement('option');o.textContent=n;sel.appendChild(o)}});
+ let h=`<div class="va-sum"><span class="va-chip">${r.rows.length} visit${r.rows.length===1?'':'s'}</span><span class="va-chip">${people.size} ${people.size===1?'person':'people'}</span><span class="va-chip">${dur(mins)} in total</span><span class="va-chip">${chs} change${chs===1?'':'s'}</span></div>`;
+ if(!r.rows.length){$('vaHOut').innerHTML=h+'<div class="va-e">No visits in this period.</div>';return}
+ h+='<div class="va-tw"><table class="va-t"><thead><tr><th>Name</th><th>Role</th><th>Opened</th><th>Last active</th><th>Time spent</th><th>Device</th><th>Pages used</th><th>Changes</th></tr></thead><tbody>';
+ let day='';r.rows.forEach((x,i)=>{if(x.date!==day){day=x.date;h+=`<tr class="va-day"><td colspan="8">${fd(day)}</td></tr>`}
+  const tl=x.tabs?x.tabs.split(', ').map(t=>esc(tabs[t]||t)).join(', '):'-';
+  h+=`<tr><td class="va-n"><b>${esc(x.name)}</b></td><td>${roles[x.role]?`<span class="va-tag">${esc(roles[x.role])}</span>`:esc(x.role)}</td><td>${esc(x.open)}</td><td>${esc(x.last)}</td><td class="va-n">${dur(x.min)}</td><td class="va-n">${esc(x.dev)}</td><td>${tl}</td><td class="va-n">${x.ch?`<button class="va-btn sm" data-vaw="${i}">${x.ch} – view</button>`:'0'}</td></tr><tr hidden id="vaW${i}"><td colspan="8"><div class="va-what">${esc(x.what)}</div></td></tr>`});
+ $('vaHOut').innerHTML=h+'</tbody></table></div>';
+ document.querySelectorAll('[data-vaw]').forEach(b=>b.onclick=()=>{const t=document.getElementById('vaW'+b.dataset.vaw);t.hidden=!t.hidden})};
+async function needExcel(){if(window.ExcelJS)return true;await new Promise(res=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';s.onload=res;s.onerror=res;document.head.appendChild(s)});return !!window.ExcelJS}
+V.exportHistory=async function(){if(!H.rows.length){alert('Nothing to export. Press Show first.');return}if(!await needExcel()){alert('Excel library could not load.');return}
+ const tabs=H.opt.tabs||{},roles=H.opt.roles||{},app=H.opt.app||'Vibes app';
+ const wb=new ExcelJS.Workbook();wb.creator=app+' · Samir@vibes.ae';const ws=wb.addWorksheet('Activity history',{views:[{state:'frozen',ySplit:4,showGridLines:false}]});
+ const C=[['Date',14],['Name',26],['Role',12],['Opened',9],['Last active',11],['Time spent (min)',12],['Device',13],['Pages used',38],['Changes',9],['What changed',70]];
+ ws.mergeCells(1,1,1,C.length);ws.getCell(1,1).value=app+' – Activity history';ws.getCell(1,1).font={name:'Arial',bold:true,size:15};
+ ws.mergeCells(2,1,2,C.length);ws.getCell(2,1).value=fd(H.f)+' to '+fd(H.t)+(H.p?' · '+H.p:' · everyone')+' · exported '+new Date().toLocaleString('en-GB')+' · Samir@vibes.ae · INTERNAL';ws.getCell(2,1).font={name:'Arial',size:9,color:{argb:'FF6B7378'}};
+ for(let i=1;i<=C.length;i++)ws.getCell(3,i).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFCE00FF'}};ws.getRow(3).height=4;
+ const hr=ws.getRow(4);C.forEach((c,i)=>{const x=hr.getCell(i+1);x.value=c[0];x.font={name:'Arial',bold:true,color:{argb:'FFFFFFFF'},size:10};x.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0B0B0B'}};x.alignment={vertical:'middle',wrapText:true};ws.getColumn(i+1).width=c[1]});hr.height=30;
+ H.rows.forEach(x=>{const[y,m,d]=x.date.split('-').map(Number);const r=ws.addRow([new Date(Date.UTC(y,m-1,d)),x.name,roles[x.role]||x.role,x.open,x.last,x.min,x.dev,x.tabs?x.tabs.split(', ').map(t=>tabs[t]||t).join(', '):'',x.ch,x.what]);
+  r.font={name:'Arial',size:10};r.alignment={vertical:'top',wrapText:true};r.getCell(1).numFmt='ddd dd mmm yyyy';const b={style:'thin',color:{argb:'FFE4E6E7'}};r.eachCell({includeEmpty:true},c=>c.border={bottom:b})});
+ const last=ws.rowCount;const t=ws.addRow(['TOTAL',H.rows.length+' visits','','','',{formula:`SUM(F5:F${last})`},'','',{formula:`SUM(I5:I${last})`},'']);t.eachCell({includeEmpty:true},c=>{c.font={name:'Arial',bold:true};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFBAFF00'}}});
+ ws.autoFilter={from:{row:4,column:1},to:{row:last,column:C.length}};
+ const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=app.replace(/[^A-Za-z0-9 ]/g,'')+' - Activity history '+H.f+' to '+H.t+'.xlsx';document.body.appendChild(a);a.click();a.remove()};
+})();
+/* ===== end Vibes shared ===== */
+
+</script>
 <script>
 const API='https://script.google.com/macros/s/AKfycbzpa8ZA-r4-t2sFTjTXTAg-8xPrXQtDVtTw9Ruv4BTNTGr_4BaJanTNx4FRgmenWje_/exec';
 const SOLO=/[?&]solo=1/.test(location.search);
@@ -247,7 +368,7 @@ function toast(t,ms){const e=$('toast');e.textContent=t;e.classList.remove('hide
 function beep(){try{const a=new (window.AudioContext||window.webkitAudioContext)();const o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.frequency.value=880;g.gain.value=.08;o.start();setTimeout(()=>{o.frequency.value=1175},120);setTimeout(()=>{o.stop();a.close()},260)}catch(e){}}
 const ERR={pin:'Wrong PIN.',who:'Please choose your name again.',own:'You can only change your own items.',time:'Please enter the start and end time.',future:'You cannot add work for a future day.',empty:'Please fill in what is needed.',readonly:'View-only access cannot make changes.',admin:'Only the admin or managers can do this.',past:'Plans can only be sent for today or tomorrow.',notrunning:'That timer has already stopped.',same:'This PIN is already used for another access.',bad:'Something was not right. Please try again.',scope:'You can only assign tasks to staff in your own division or your team project.'};
 async function call(body){
- const req=Object.assign({pin:PIN,by:ME,dev:DEV},body);
+ const req=Object.assign({pin:PIN,by:ME,dev:DEV,dvt:VA.dev,sid:VA.sid,tab:TAB||'day',away:document.hidden},body);
  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(req)});return r.json();
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-eye]');if(b){const i=$(b.dataset.eye);i.type=i.type==='password'?'text':'password';b.textContent=i.type==='password'?'Show':'Hide'}});
@@ -293,7 +414,7 @@ $('newTab').onclick=()=>window.open(location.pathname+'?solo=1','_blank');
 $('guideBtn').onclick=()=>{TAB='guide';drawTabs();render()};
 $('bell').onclick=()=>openInbox();
 $('assignBtn').onclick=()=>openAssign({});
-$('onl').onclick=()=>openOnline();
+$('onlWrap').innerHTML=VA.onlineHTML;VA.initOnline({me:()=>ME,names:()=>D?D.people.filter(p=>p.track).map(p=>p.name):[],tabs:{day:'My day',week:'My week',team:'Team',person:'Person',projects:'Team projects',reports:'Reports',settings:'Settings',guide:'Guide',plan:'Morning plan'},roles:{admin:'Admin',full:'Full time',temp:'Temporary',view:'View only'},after:p=>{if(D)D.pres=p}});
 
 async function enter(){
  gate('app');$('main').innerHTML='<div class="empty"><span class="spin"></span> Loading…</div>';
@@ -316,7 +437,7 @@ function drawTabs(){
  const n=myUnseen().length;const cur=TAB==='plan'?'day':TAB;
  $('tabs').innerHTML=tabList().map(t=>`<button data-t="${t[0]}" class="${t[0]===cur?'on':''}">${t[1]}${t[0]==='day'&&n?`<i>${n}</i>`:''}</button>`).join('');
  $('assignBtn').classList.toggle('hide',!(D&&D.canAssign));
- const op=$('onl');if(D&&D.pres){const k=D.pres.online.length;op.classList.remove('hide');op.innerHTML='<span style="color:#3ddc84">●</span> '+k+' online'}else op.classList.add('hide');
+ if(D&&D.pres&&ROLE==='admin')VA.setPres(D.pres);else VA.hideOnline();
  $('bellN').textContent=n;$('bellN').classList.toggle('hide',!n);$('bell').classList.toggle('hide',ROLE==='view');
 }
 $('tabs').onclick=e=>{const b=e.target.closest('button[data-t]');if(!b)return;TAB=b.dataset.t;history.replaceState(null,'','#'+TAB);drawTabs();render();window.scrollTo(0,0)};
@@ -346,7 +467,8 @@ async function load(silent){
 }
 async function reload(){const ok=await load(true);if(ok){drawTabs();render()}}
 setInterval(()=>{if(!D||document.hidden||busy||$('modal').innerHTML||TAB==='plan')return;const a=document.activeElement;if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)&&$('main').contains(a))return;reload()},20000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&D&&!$('modal').innerHTML&&TAB!=='plan')reload()});
+setInterval(()=>{if(PIN&&ME&&D)call({action:'ping'}).then(j=>{if(j&&j.pres&&ROLE==='admin'){D.pres=j.pres;VA.setPres(j.pres)}}).catch(()=>{})},20000);
+document.addEventListener('visibilitychange',()=>{if(PIN&&ME&&D)call({action:'ping'}).catch(()=>{});if(!document.hidden&&D&&!$('modal').innerHTML&&TAB!=='plan')reload()});
 const me=()=>D&&D.people.find(p=>p.name===ME);
 const person=n=>D.people.find(p=>p.name===n)||{name:n,div:''};
 const proj=id=>D.projects.find(p=>String(p.id)===String(id));
@@ -367,9 +489,9 @@ function days(a,b){const r=[];for(let d=a;d<=b;d=addD(d,1))r.push(d);return r}
 function canAssignTo(n){if(!D||!D.canAssign)return false;if(ROLE==='admin')return true;const p=person(n),m=me();return n===ME||(m&&p.div===m.div)||D.teams.some(g=>!g.closed&&(g.lead===ME||g.by===ME||((g.members||[]).indexOf(ME)>=0))&&(g.members||[]).indexOf(n)>=0)}
 const rank=p=>/manager/i.test(p.pos||'')?0:p.type==='Temporary'?2:1;
 const staffSort=(a,b)=>DIVS.indexOf(a.div)-DIVS.indexOf(b.div)||rank(a)-rank(b)||a.name.localeCompare(b.name);
-const isOn=n=>!!(D&&D.pres&&D.pres.online.indexOf(n)>=0);
-function agoLab(n){if(!D||!D.pres)return'';if(isOn(n))return'Online now';const t=D.pres.seen[n];if(!t)return'Never logged in';const m=Math.round((D.pres.now-t)/60000);if(m<60)return'Seen '+Math.max(1,m)+' min ago';const h=Math.round(m/60);if(h<24)return'Seen '+h+'h ago';const d=new Date(t+4*3600e3).toISOString();return'Seen '+dLab(d.slice(0,10))+' '+d.slice(11,16)}
-const presTag=n=>D&&D.pres?(isOn(n)?'<span class="chip ok" style="font-size:11px;padding:1px 7px">● Online</span>':`<span class="muted" style="font-size:11.5px">${esc(agoLab(n))}</span>`):'';
+const isOn=n=>ROLE==='admin'&&VA.isOn(D&&D.pres,n);
+function agoLab(n){return ROLE==='admin'&&D&&D.pres?VA.lastSeen(D.pres,n):''}
+const presTag=n=>ROLE==='admin'&&D&&D.pres?(isOn(n)?'<span class="chip ok" style="font-size:11px;padding:1px 7px">● Online</span>':`<span class="muted" style="font-size:11.5px">${esc(agoLab(n))}</span>`):'';
 const teamBoss=g=>ROLE==='admin'||g.by===ME||g.lead===ME;
 
 // ---------- render ----------
@@ -870,16 +992,18 @@ function vSet(){
  const ppl=D.people.filter(p=>DIVS.indexOf(p.div)>=0).sort(staffSort);
  const pinBox=(k,l)=>`<div class="field"><span>${l}</span><div class="pinrow"><input type="password" id="pn${k}" autocomplete="new-password" placeholder="New PIN"><button class="eye" data-eye="pn${k}" type="button">Show</button><button class="btn sm" data-pin="${k}">Save</button></div></div>`;
  let h=`<div class="panel"><h2>Settings</h2><p class="muted" style="margin:0">Admin only. Changes apply to the test version only.</p></div>
+ <div class="panel"><h3>Change PINs</h3><p class="muted" style="margin-top:0">Only you can change PINs. Type the new PIN yourself and press Save. Use PINs that are not used in any live app.</p>
+ <div class="pingrid"> ${pinBox('ADMIN','Admin (you)')}${pinBox('FULL','Full-time staff')}${pinBox('TEMP','Temporary staff')}${pinBox('VIEW','View only')}</div></div>
  <div class="panel"><div class="ph"><h3 style="margin:0">Staff</h3><span class="chip">Names come from the Team Schedule 2027 (read only)</span><span class="sp"></span><button class="btn gh sm" id="sRef">Refresh staff & projects</button></div>
  <p class="muted">There's one staff list to maintain, in the schedule. Here you choose who is tracked, who can assign tasks and who sees Reports. Managers assign to staff in their own division and to their team projects; you can assign to everyone.</p>
  <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Division</th><th>Position</th><th>Type</th><th>Last seen</th><th>Tracked</th><th>Can assign tasks</th><th>Sees Reports</th></tr></thead><tbody>${ppl.map((p,i)=>`${i===0||ppl[i-1].div!==p.div?`<tr class="div"><td colspan="8">${esc(p.div)}</td></tr>`:''}<tr><td>${rank(p)===0?'<b>'+esc(p.name)+'</b> <span class="chip pu">Manager</span>':esc(p.name)}</td><td>${esc(p.div)}</td><td>${esc(p.pos)}</td><td>${esc(p.type)}</td><td>${presTag(p.name)}</td><td><button class="toggle ${off[p.id]?'':'on'}" data-trk="${esc(p.id)}" aria-label="Tracked"></button></td><td><button class="toggle ${asg.indexOf(p.name)>=0?'on':''}" data-asg="${esc(p.name)}" aria-label="Can assign"></button></td><td><button class="toggle ${c.habits.indexOf(p.name)>=0?'on':''}" data-hab="${esc(p.name)}" aria-label="Reports"></button></td></tr>`).join('')}</tbody></table></div></div>
- <div class="grid2e"><div class="panel"><h3>PINs</h3><p class="muted" style="margin-top:0">Only you can change PINs. Type the new PIN yourself and press Save. Use PINs that are not used in any live app.</p>
- ${pinBox('ADMIN','Admin (you)')}${pinBox('FULL','Full-time staff')}${pinBox('TEMP','Temporary staff')}${pinBox('VIEW','View only')}</div>
- <div><div class="panel"><h3>Morning plan</h3><label class="field"><span>Due by</span><input type="time" id="sDue" value="${c.due}" style="width:auto"></label><p class="muted">The day never closes: late-night work counts for the day it started.</p><button class="btn sm" id="sDueGo">Save time</button></div>
- <div class="panel"><h3>Types of work</h3><p class="muted" style="margin-top:0">One per line. "Other" is always kept.</p><textarea id="sCats" rows="9">${esc(c.cats.join('\n'))}</textarea><button class="btn sm" id="sCatsGo" style="margin-top:8px">Save</button></div></div></div>
+ <div class="grid2e"><div class="panel"><h3>Morning plan</h3><label class="field"><span>Due by</span><input type="time" id="sDue" value="${c.due}" style="width:auto"></label><p class="muted">The day never closes: late-night work counts for the day it started.</p><button class="btn sm" id="sDueGo">Save time</button></div>
+ <div class="panel"><h3>Types of work</h3><p class="muted" style="margin-top:0">One per line. "Other" is always kept.</p><textarea id="sCats" rows="9">${esc(c.cats.join('\n'))}</textarea><button class="btn sm" id="sCatsGo" style="margin-top:8px">Save</button></div></div>
  <div class="panel"><h3>Demo data</h3><p class="muted" style="margin-top:0">Sample activities, plans, a team project, assigned tasks and comments for the last 5 days, so every page has something to show. Sample data never reaches any live app.</p>
- <div class="row"><button class="btn pu sm" id="sSeed">Load sample data</button><button class="btn red sm" id="sClear">Clear all demo data</button></div><p class="muted">This device: ${esc(DEV)}</p></div>`;
+ <div class="row"><button class="btn pu sm" id="sSeed">Load sample data</button><button class="btn red sm" id="sClear">Clear all demo data</button></div><p class="muted">This device: ${esc(DEV)}</p></div>
+ ${VA.historyHTML()}`;
  on(()=>{
+  VA.initHistory({call:b=>call(b),names:()=>D.people.map(p=>p.name),app:'Vibes Activity Tracker 2027',tabs:{day:'My day',week:'My week',team:'Team',person:'Person',projects:'Team projects',reports:'Reports',settings:'Settings',guide:'Guide',plan:'Morning plan'},roles:{admin:'Admin',full:'Full time',temp:'Temporary',view:'View only'}});
   document.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{const k=b.dataset.pin,i=$('pn'+k),v=i.value.trim();if(v.length<4){toast('A PIN needs at least 4 characters.');return}
    const r=await act({action:'setPin',which:k,newPin:v},true);if(r){toast('PIN saved');if(k==='ADMIN'){PIN=v;sset('vat_pin',v)}}});
   $('sDueGo').onclick=()=>act({action:'saveCfg',due:$('sDue').value,what:'Plan due time: '+$('sDue').value},true).then(r=>r&&toast('Saved'));
