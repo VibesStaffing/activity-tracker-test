@@ -242,6 +242,12 @@ function doPost0_(e) {
   const P = PropertiesService.getScriptProperties();
   const H = { admin: P.getProperty('ADMIN'), full: P.getProperty('FULL'), temp: P.getProperty('TEMP'), view: P.getProperty('VIEW') };
   if (r.action === 'status') return out_({ ok: true, setup: !H.admin });
+  if (r.action === 'report') return rkReport_(r, P, () => {
+    const from = isDate_(r.from) ? r.from : addDays_(today_(), -30), to = isDate_(r.to) ? r.to : today_();
+    return { from: from, to: to, people: people_(), entries: readEntries_(from, to).map(x => { delete x.row; return x; }), plans: readPlans_(from, to),
+      tasks: stripRow_(readJ_('Tasks', TH).filter(t => t.st !== 'deleted')), teams: stripRow_(readJ_('Team projects', GH).filter(g => !g.deleted)),
+      comments: stripRow_(readJ_('Comments', MH).filter(x => x.t.slice(0, 10) >= from && x.t.slice(0, 10) <= to + 'z')) };
+  });
   if (r.action === 'setup') {
     if (H.admin) return out_({ ok: false, err: 'done' });
     const k = ['admin', 'full', 'temp', 'view'], v = k.map(x => String(r[x] || ''));
@@ -260,6 +266,7 @@ function doPost0_(e) {
   const by = me ? me.name : 'View only', dev = str_(r.dev, 40);
   if (me) seen_({ by: me.name, tab: r.tab, away: r.away }, role, P);
   if (r.action === 'ping') return out_(Object.assign({ ok: true }, role === 'admin' ? { pres: online_(P) } : {}));
+  if (r.action === 'reportKey' || r.action === 'reportKeyInfo') return rkAdmin_(r, role, P);
   if (r.action === 'load') {
     const from = isDate_(r.from) ? r.from : today_(), to = isDate_(r.to) ? r.to : from;
     const cfg = readCfg_();
@@ -436,12 +443,12 @@ function doPost0_(e) {
   } finally { lock.releaseLock(); }
 }
 
-const ACT_SKIP_ = ['status', 'setup', 'login'];
-const ACT_READ_ = ['load', 'ping', 'seen', 'refresh'];
+const ACT_SKIP_ = ['status', 'setup', 'login', 'report'];
+const ACT_READ_ = ['load', 'ping', 'seen', 'refresh', 'reportKeyInfo'];
 const ACT_TAB_ = r => String(r.tab || '').slice(0, 20);
 function actDesc_(r, j) {
   const w = r.what ? ': ' + String(r.what).slice(0, 200) : '';
-  const L = { start: 'Started a task', stop: 'Stopped / finished a task', saveEntry: 'Logged work', delEntry: 'Deleted a work entry', savePlan: 'Sent morning plan', saveTask: 'Saved an assigned task', taskSt: 'Changed a task status', saveTeam: 'Saved a team project', comment: 'Added a comment', saveCfg: 'Changed settings', setPin: 'Changed a PIN', seed: 'Loaded demo data', clear: 'Cleared demo data' };
+  const L = { start: 'Started a task', stop: 'Stopped / finished a task', saveEntry: 'Logged work', delEntry: 'Deleted a work entry', savePlan: 'Sent morning plan', saveTask: 'Saved an assigned task', taskSt: 'Changed a task status', saveTeam: 'Saved a team project', comment: 'Added a comment', saveCfg: 'Changed settings', setPin: 'Changed a PIN', seed: 'Loaded demo data', clear: 'Cleared demo data', reportKey: r.off ? 'Turned off the report key' : 'Created a new report key' };
   const x = j.entry || j.task || j.team || r.entry || r.task || r.team || {};
   let name = x.task || x.title || x.text || x.name || '';
   if (r.action === 'taskSt' && r.st) name = (name ? name + ' → ' : '') + r.st;
@@ -526,3 +533,20 @@ function actRead_(r) {
   return out;
 }
 // ===== end Activity history =====
+// ===== Read-only report key (same in all Vibes apps) =====
+// rkReport_(r, P, dataFn): returns data only with a valid key; rkAdmin_(r, role, P): admin creates / turns off the key.
+function rkReport_(r, P, dataFn) {
+  const rk = P.getProperty('REPORTKEY');
+  if (!rk || !r.key || hash_('report:' + String(r.key)) !== rk) { Utilities.sleep(800); return out_({ ok: false, err: 'key' }); }
+  P.setProperty('REPORTLAST', Utilities.formatDate(new Date(), 'Asia/Dubai', 'yyyy-MM-dd HH:mm'));
+  return out_(Object.assign({ ok: true, at: Utilities.formatDate(new Date(), 'Asia/Dubai', "yyyy-MM-dd'T'HH:mm") }, dataFn()));
+}
+function rkAdmin_(r, role, P) {
+  if (role !== 'admin') return out_({ ok: false, err: 'admin' });
+  if (r.action === 'reportKeyInfo') return out_({ ok: true, on: !!P.getProperty('REPORTKEY'), at: P.getProperty('REPORTKEYAT') || '', last: P.getProperty('REPORTLAST') || '' });
+  if (r.off) { P.deleteProperty('REPORTKEY'); return out_({ ok: true, off: true }); }
+  const key = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 40);
+  P.setProperty('REPORTKEY', hash_('report:' + key)); P.setProperty('REPORTKEYAT', Utilities.formatDate(new Date(), 'Asia/Dubai', 'yyyy-MM-dd HH:mm'));
+  return out_({ ok: true, key: key });
+}
+// ===== end report key =====

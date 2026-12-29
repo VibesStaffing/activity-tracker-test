@@ -329,6 +329,20 @@ V.exportHistory=async function(){if(!H.rows.length){alert('Nothing to export. Pr
  const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=app.replace(/[^A-Za-z0-9 ]/g,'')+' - Activity history '+H.f+' to '+H.t+'.xlsx';document.body.appendChild(a);a.click();a.remove()};
 })();
 /* ===== end Vibes shared ===== */
+/* ===== Vibes shared: read-only report key card ===== */
+(function(){const V=window.VA;if(!V)return;
+V.reportKeyHTML=function(){return `<div class="va-card" id="vaRk"><h2>Read-only report key</h2><p class="va-sub">Lets Bella (Claude) read this app's data to prepare reports for you, without your browser. It can only <b style="font-weight:600">read</b> – it can't add, change or delete anything, and PINs are never included. Creating a new key stops the old one straight away.</p>
+<div id="vaRkInfo" class="va-e" style="padding:0 0 8px">Checking…</div>
+<div id="vaRkShow" hidden style="margin:6px 0 12px;padding:10px;border:1px dashed #ce00ff;border-radius:10px"><b style="font-weight:600">New key (shown only once – copy it now):</b><div style="display:flex;gap:8px;margin-top:6px"><input id="vaRkVal" readonly style="flex:1;height:38px;border:1px solid #e4e6e7;border-radius:10px;padding:0 10px;font-family:monospace;min-width:0"><button class="va-btn" id="vaRkCopy">Copy</button></div></div>
+<div class="va-bar" style="margin:0"><button class="va-btn" id="vaRkOff">Turn off</button><button class="va-btn pu" id="vaRkNew" style="flex:1">Create report key</button></div></div>`};
+let RK={};
+V.rkInfo=async function(){const el=document.getElementById('vaRkInfo');if(!el)return;try{const r=await RK.call({action:'reportKeyInfo'});el.textContent=r&&r.ok?(r.on?('Key is ON · created '+r.at+(r.last?' · last used '+r.last:' · not used yet')):'No key – report access is off'):'Could not check the key'}catch(e){el.textContent='Could not check the key'}};
+V.initReportKey=function(opt){RK=opt;const $=id=>document.getElementById(id);if(!$('vaRk'))return;
+ $('vaRkNew').onclick=async()=>{if(!confirm('Create a new report key? Any old key stops working.'))return;const r=await RK.call({action:'reportKey'});if(!r||!r.ok){alert('Could not create the key.');return}$('vaRkVal').value=r.key;$('vaRkShow').hidden=false;V.rkInfo()};
+ $('vaRkCopy').onclick=async()=>{$('vaRkVal').select();try{await navigator.clipboard.writeText($('vaRkVal').value)}catch(x){document.execCommand('copy')}$('vaRkCopy').textContent='Copied';setTimeout(()=>$('vaRkCopy').textContent='Copy',1500)};
+ $('vaRkOff').onclick=async()=>{if(!confirm('Turn off report access? The current key stops working.'))return;const r=await RK.call({action:'reportKey',off:true});if(r&&r.ok){$('vaRkShow').hidden=true;$('vaRkVal').value='';V.rkInfo()}};
+ V.rkInfo()};
+})();
 
 </script>
 <script>
@@ -994,6 +1008,7 @@ function vSet(){
  let h=`<div class="panel"><h2>Settings</h2><p class="muted" style="margin:0">Admin only. Changes apply to the test version only.</p></div>
  <div class="panel"><h3>Change PINs</h3><p class="muted" style="margin-top:0">Only you can change PINs. Type the new PIN yourself and press Save. Use PINs that are not used in any live app.</p>
  <div class="pingrid"> ${pinBox('ADMIN','Admin (you)')}${pinBox('FULL','Full-time staff')}${pinBox('TEMP','Temporary staff')}${pinBox('VIEW','View only')}</div></div>
+ ${VA.reportKeyHTML()}
  <div class="panel"><div class="ph"><h3 style="margin:0">Staff</h3><span class="chip">Names come from the Team Schedule 2027 (read only)</span><span class="sp"></span><button class="btn gh sm" id="sRef">Refresh staff & projects</button></div>
  <p class="muted">There's one staff list to maintain, in the schedule. Here you choose who is tracked, who can assign tasks and who sees Reports. Managers assign to staff in their own division and to their team projects; you can assign to everyone.</p>
  <div class="tw"><table class="t"><thead><tr><th>Name</th><th>Division</th><th>Position</th><th>Type</th><th>Last seen</th><th>Tracked</th><th>Can assign tasks</th><th>Sees Reports</th></tr></thead><tbody>${ppl.map((p,i)=>`${i===0||ppl[i-1].div!==p.div?`<tr class="div"><td colspan="8">${esc(p.div)}</td></tr>`:''}<tr><td>${rank(p)===0?'<b>'+esc(p.name)+'</b> <span class="chip pu">Manager</span>':esc(p.name)}</td><td>${esc(p.div)}</td><td>${esc(p.pos)}</td><td>${esc(p.type)}</td><td>${presTag(p.name)}</td><td><button class="toggle ${off[p.id]?'':'on'}" data-trk="${esc(p.id)}" aria-label="Tracked"></button></td><td><button class="toggle ${asg.indexOf(p.name)>=0?'on':''}" data-asg="${esc(p.name)}" aria-label="Can assign"></button></td><td><button class="toggle ${c.habits.indexOf(p.name)>=0?'on':''}" data-hab="${esc(p.name)}" aria-label="Reports"></button></td></tr>`).join('')}</tbody></table></div></div>
@@ -1003,6 +1018,7 @@ function vSet(){
  <div class="row"><button class="btn pu sm" id="sSeed">Load sample data</button><button class="btn red sm" id="sClear">Clear all demo data</button></div><p class="muted">This device: ${esc(DEV)}</p></div>
  ${VA.historyHTML()}`;
  on(()=>{
+  VA.initReportKey({call:b=>call(b)});
   VA.initHistory({call:b=>call(b),names:()=>D.people.map(p=>p.name),app:'Vibes Activity Tracker 2027',tabs:{day:'My day',week:'My week',team:'Team',person:'Person',projects:'Team projects',reports:'Reports',settings:'Settings',guide:'Guide',plan:'Morning plan'},roles:{admin:'Admin',full:'Full time',temp:'Temporary',view:'View only'}});
   document.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{const k=b.dataset.pin,i=$('pn'+k),v=i.value.trim();if(v.length<4){toast('A PIN needs at least 4 characters.');return}
    const r=await act({action:'setPin',which:k,newPin:v},true);if(r){toast('PIN saved');if(k==='ADMIN'){PIN=v;sset('vat_pin',v)}}});
