@@ -259,6 +259,8 @@ const css=`
 .va-t tr.va-day td{background:#f4f4f2;font-weight:700;font-size:12.5px}
 .va-t td.va-n{white-space:nowrap}
 .va-what{white-space:pre-wrap;background:#fbf5ff;border-left:3px solid #ce00ff;padding:8px 10px;font-size:12.5px;color:#283338}
+.va-h3{font-weight:700;font-size:14px;margin:12px 0 6px}
+.va-t tr.va-tot td{background:#f4ffd6;font-weight:700}
 .va-tag{display:inline-block;font-size:11px;border:1px solid #ddd;border-radius:999px;padding:1px 7px;color:#555}
 `;
 const st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
@@ -286,46 +288,78 @@ V.setPres=function(p){const b=document.getElementById('vaOnB');if(!b||!p)return;
 const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const MS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const fd=s=>{const[y,m,d]=s.split('-').map(Number);const x=new Date(y,m-1,d);return WD[x.getDay()]+' '+d+' '+MS[m-1]+' '+y};
-const dur=m=>m<1?'< 1 min':m<60?m+' min':Math.floor(m/60)+' h '+(m%60?m%60+' min':'');
+const dur=m=>m<1?'< 1 min':m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'');
+const DEFDIVS=['Director','HO','FOH AUH','FOH DXB','Hospitality','TA','Finance'];
 let H={rows:[],opt:{}};
+/* staff in the usual order: by division, manager first, then full time A-Z, then temps A-Z */
+function hPeople(){const o=H.opt;let L=(o.people?o.people():[]).filter(p=>p&&p.name).map(p=>({name:p.name,div:p.div||'Other',pos:p.pos||'',type:p.type||''}));
+ if(!L.length&&o.names)L=o.names().map(n=>({name:n,div:'Other',pos:'',type:''}));
+ const seen={};L=L.filter(p=>seen[p.name]?false:(seen[p.name]=1));
+ const divs=(o.divs||DEFDIVS).slice();L.forEach(p=>{if(divs.indexOf(p.div)<0)divs.push(p.div)});
+ const rank=p=>/manager|director/i.test(p.pos)?0:/temp/i.test(p.type)?2:1;
+ L.sort((a,b)=>divs.indexOf(a.div)-divs.indexOf(b.div)||rank(a)-rank(b)||a.name.localeCompare(b.name));
+ return{list:L,divs:divs.filter(d=>L.some(p=>p.div===d)),divOf:n=>{const p=L.find(x=>x.name===n);return p?p.div:'Other'},rank}}
 V.historyHTML=function(){return `<div class="va-card" id="vaHist"><h2>Activity history</h2><p class="va-sub">Every visit to this app: who opened it, when, for how long, on which device, which pages they used and what they changed. Saved permanently. Only you can see this.</p>
-<div class="va-bar"><label>Person<select id="vaHP"><option value="">Everyone</option></select></label><label>From<input type="date" id="vaHF"></label><label>To<input type="date" id="vaHT"></label>
+<div class="va-bar"><label>Person or division<select id="vaHP" data-noaz><option value="">Everyone</option></select></label><label>From<input type="date" id="vaHF"></label><label>To<input type="date" id="vaHT"></label>
 <button class="va-btn" data-vaq="0">Today</button><button class="va-btn" data-vaq="6">Last 7 days</button><button class="va-btn" data-vaq="29">Last 30 days</button><button class="va-btn pu" id="vaHGo">Show</button><button class="va-btn" id="vaHX">Export Excel</button></div>
 <div id="vaHOut"><div class="va-e">Loading…</div></div></div>`};
-V.initHistory=function(opt){H.opt=opt;const $=id=>document.getElementById(id);if(!$('vaHist'))return;
- const names=(opt.names?opt.names():[]).slice().sort((a,b)=>a.localeCompare(b));$('vaHP').innerHTML='<option value="">Everyone</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('');
+function hFill(){const sel=document.getElementById('vaHP');if(!sel)return;const cur=sel.value;const P=hPeople();
+ let h='<option value="">Everyone</option>';P.divs.forEach(d=>{h+=`<optgroup label="${esc(d)}"><option value="div:${esc(d)}">All of ${esc(d)}</option>`+P.list.filter(p=>p.div===d).map(p=>`<option value="${esc(p.name)}">${esc(p.name)}${P.rank(p)===0?' (manager)':P.rank(p)===2?' (temp)':''}</option>`).join('')+'</optgroup>'});
+ sel.innerHTML=h;if([...sel.options].some(o=>o.value===cur))sel.value=cur}
+V.initHistory=function(opt){H.opt=opt;const $=id=>document.getElementById(id);if(!$('vaHist'))return;hFill();
  const setQ=n=>{const t=new Date(),f=new Date();f.setDate(t.getDate()-n);$('vaHF').value=dk(f);$('vaHT').value=dk(t)};
  if(!H.f){setQ(6)}else{$('vaHF').value=H.f;$('vaHT').value=H.t;$('vaHP').value=H.p||''}
  document.querySelectorAll('[data-vaq]').forEach(b=>b.onclick=()=>{setQ(+b.dataset.vaq);V.loadHistory()});
  $('vaHGo').onclick=()=>V.loadHistory();$('vaHP').onchange=()=>V.loadHistory();$('vaHX').onclick=()=>V.exportHistory();
  V.loadHistory()};
+/* totals for a list of visits */
+function hAgg(rows){const days=new Set(),ppl=new Set();let min=0,ch=0,last='';rows.forEach(x=>{days.add(x.date);ppl.add(x.name);min+=x.min;ch+=x.ch;const k=x.date+' '+x.last;if(k>last)last=k});return{visits:rows.length,people:ppl.size,days:days.size,min,ch,avg:rows.length?Math.round(min/rows.length):0,last}}
+function hSummary(){const P=hPeople(),sel=H.p||'',rows=H.rows;const byDiv={};rows.forEach(x=>{const d=P.divOf(x.name);(byDiv[d]=byDiv[d]||[]).push(x)});
+ const divs=P.divs.concat(Object.keys(byDiv).filter(d=>P.divs.indexOf(d)<0));
+ const people=[];divs.forEach(d=>{const inDiv=P.list.filter(p=>p.div===d).map(p=>p.name);const extra=[...new Set((byDiv[d]||[]).map(x=>x.name))].filter(n=>inDiv.indexOf(n)<0);inDiv.concat(extra).forEach(n=>{const r=rows.filter(x=>x.name===n);if(r.length||(!sel||sel==='div:'+d))people.push({name:n,div:d,a:hAgg(r)})})});
+ return{divs:divs.filter(d=>!sel||sel==='div:'+d||(byDiv[d]||[]).length).map(d=>({div:d,a:hAgg(byDiv[d]||[]),staff:P.list.filter(p=>p.div===d).length})),people:people.filter(p=>!sel||sel.startsWith('div:')?(!sel||sel==='div:'+p.div):p.name===sel),total:hAgg(rows)}}
 V.loadHistory=async function(){const $=id=>document.getElementById(id);H.f=$('vaHF').value;H.t=$('vaHT').value;H.p=$('vaHP').value;$('vaHOut').innerHTML='<div class="va-e">Loading…</div>';
- let r;try{r=await H.opt.call({action:'activity',from:H.f,to:H.t,name:H.p})}catch(e){r=null}
+ const one=H.p&&!H.p.startsWith('div:');let r;try{r=await H.opt.call({action:'activity',from:H.f,to:H.t,name:one?H.p:''})}catch(e){r=null}
  if(!r||!r.ok){$('vaHOut').innerHTML='<div class="va-e">Could not load the history. Please try again.</div>';return}
- H.rows=r.rows;const tabs=H.opt.tabs||{},roles=H.opt.roles||{};
- const people=new Set(r.rows.map(x=>x.name)),mins=r.rows.reduce((a,x)=>a+x.min,0),chs=r.rows.reduce((a,x)=>a+x.ch,0);
- const sel=$('vaHP');[...people].forEach(n=>{if(![...sel.options].some(o=>o.value===n)){const o=document.createElement('option');o.textContent=n;sel.appendChild(o)}});
- let h=`<div class="va-sum"><span class="va-chip">${r.rows.length} visit${r.rows.length===1?'':'s'}</span><span class="va-chip">${people.size} ${people.size===1?'person':'people'}</span><span class="va-chip">${dur(mins)} in total</span><span class="va-chip">${chs} change${chs===1?'':'s'}</span></div>`;
- if(!r.rows.length){$('vaHOut').innerHTML=h+'<div class="va-e">No visits in this period.</div>';return}
- h+='<div class="va-tw"><table class="va-t"><thead><tr><th>Name</th><th>Role</th><th>Opened</th><th>Last active</th><th>Time spent</th><th>Device</th><th>Pages used</th><th>Changes</th></tr></thead><tbody>';
- let day='';r.rows.forEach((x,i)=>{if(x.date!==day){day=x.date;h+=`<tr class="va-day"><td colspan="8">${fd(day)}</td></tr>`}
+ const P=hPeople();H.rows=H.p.startsWith('div:')?r.rows.filter(x=>P.divOf(x.name)===H.p.slice(4)):r.rows;
+ const tabs=H.opt.tabs||{},roles=H.opt.roles||{},S=hSummary(),T=S.total;
+ let h=`<div class="va-sum"><span class="va-chip">${T.visits} visit${T.visits===1?'':'s'}</span><span class="va-chip">${T.people} ${T.people===1?'person':'people'}</span><span class="va-chip">${dur(T.min)} in total</span><span class="va-chip">${T.ch} change${T.ch===1?'':'s'}</span></div>`;
+ if(!H.p||H.p.startsWith('div:')){h+=`<div class="va-h3">Summary by division</div><div class="va-tw" style="max-height:none;margin-bottom:12px"><table class="va-t"><thead><tr><th>Division</th><th>Visits</th><th>People active</th><th>Time spent</th><th>Average per visit</th><th>Changes</th></tr></thead><tbody>`+
+  S.divs.map(d=>`<tr><td class="va-n"><b>${esc(d.div)}</b></td><td>${d.a.visits}</td><td>${d.a.people} of ${d.staff}</td><td class="va-n">${d.a.visits?dur(d.a.min):'-'}</td><td class="va-n">${d.a.visits?dur(d.a.avg):'-'}</td><td>${d.a.ch}</td></tr>`).join('')+
+  `<tr class="va-tot"><td><b>Total</b></td><td>${T.visits}</td><td>${T.people}</td><td class="va-n">${dur(T.min)}</td><td class="va-n">${T.visits?dur(T.avg):'-'}</td><td>${T.ch}</td></tr></tbody></table></div>`}
+ h+=`<div class="va-h3">Summary by person</div><div class="va-tw" style="max-height:none;margin-bottom:12px"><table class="va-t"><thead><tr><th>Name</th><th>Visits</th><th>Days active</th><th>Time spent</th><th>Average per visit</th><th>Changes</th><th>Last active</th></tr></thead><tbody>`;
+ let dv='';S.people.forEach(p=>{if(p.div!==dv){dv=p.div;h+=`<tr class="va-day"><td colspan="7">${esc(dv)}</td></tr>`}
+  h+=`<tr${p.a.visits?'':' style="color:var(--text-muted,#888)"'}><td class="va-n"><b>${esc(p.name)}</b></td><td>${p.a.visits}</td><td>${p.a.days}</td><td class="va-n">${p.a.visits?dur(p.a.min):'-'}</td><td class="va-n">${p.a.visits?dur(p.a.avg):'-'}</td><td>${p.a.ch}</td><td class="va-n">${p.a.last?fd(p.a.last.slice(0,10))+' '+p.a.last.slice(11):'No visit in this period'}</td></tr>`});
+ h+='</tbody></table></div>';
+ if(!H.rows.length){$('vaHOut').innerHTML=h+'<div class="va-e">No visits in this period.</div>';return}
+ h+='<div class="va-h3">All visits</div><div class="va-tw"><table class="va-t"><thead><tr><th>Name</th><th>Role</th><th>Opened</th><th>Last active</th><th>Time spent</th><th>Device</th><th>Pages used</th><th>Changes</th></tr></thead><tbody>';
+ let day='';H.rows.forEach((x,i)=>{if(x.date!==day){day=x.date;h+=`<tr class="va-day"><td colspan="8">${fd(day)}</td></tr>`}
   const tl=x.tabs?x.tabs.split(', ').map(t=>esc(tabs[t]||t)).join(', '):'-';
   h+=`<tr><td class="va-n"><b>${esc(x.name)}</b></td><td>${roles[x.role]?`<span class="va-tag">${esc(roles[x.role])}</span>`:esc(x.role)}</td><td>${esc(x.open)}</td><td>${esc(x.last)}</td><td class="va-n">${dur(x.min)}</td><td class="va-n">${esc(x.dev)}</td><td>${tl}</td><td class="va-n">${x.ch?`<button class="va-btn sm" data-vaw="${i}">${x.ch} – view</button>`:'0'}</td></tr><tr hidden id="vaW${i}"><td colspan="8"><div class="va-what">${esc(x.what)}</div></td></tr>`});
  $('vaHOut').innerHTML=h+'</tbody></table></div>';
  document.querySelectorAll('[data-vaw]').forEach(b=>b.onclick=()=>{const t=document.getElementById('vaW'+b.dataset.vaw);t.hidden=!t.hidden})};
 async function needExcel(){if(window.ExcelJS)return true;await new Promise(res=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';s.onload=res;s.onerror=res;document.head.appendChild(s)});return !!window.ExcelJS}
 V.exportHistory=async function(){if(!H.rows.length){alert('Nothing to export. Press Show first.');return}if(!await needExcel()){alert('Excel library could not load.');return}
- const tabs=H.opt.tabs||{},roles=H.opt.roles||{},app=H.opt.app||'Vibes app';
- const wb=new ExcelJS.Workbook();wb.creator=app+' · Samir@vibes.ae';const ws=wb.addWorksheet('Activity history',{views:[{state:'frozen',ySplit:4,showGridLines:false}]});
- const C=[['Date',14],['Name',26],['Role',12],['Opened',9],['Last active',11],['Time spent (min)',12],['Device',13],['Pages used',38],['Changes',9],['What changed',70]];
- ws.mergeCells(1,1,1,C.length);ws.getCell(1,1).value=app+' – Activity history';ws.getCell(1,1).font={name:'Arial',bold:true,size:15};
- ws.mergeCells(2,1,2,C.length);ws.getCell(2,1).value=fd(H.f)+' to '+fd(H.t)+(H.p?' · '+H.p:' · everyone')+' · exported '+new Date().toLocaleString('en-GB')+' · Samir@vibes.ae · INTERNAL';ws.getCell(2,1).font={name:'Arial',size:9,color:{argb:'FF6B7378'}};
- for(let i=1;i<=C.length;i++)ws.getCell(3,i).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFCE00FF'}};ws.getRow(3).height=4;
- const hr=ws.getRow(4);C.forEach((c,i)=>{const x=hr.getCell(i+1);x.value=c[0];x.font={name:'Arial',bold:true,color:{argb:'FFFFFFFF'},size:10};x.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0B0B0B'}};x.alignment={vertical:'middle',wrapText:true};ws.getColumn(i+1).width=c[1]});hr.height=30;
- H.rows.forEach(x=>{const[y,m,d]=x.date.split('-').map(Number);const r=ws.addRow([new Date(Date.UTC(y,m-1,d)),x.name,roles[x.role]||x.role,x.open,x.last,x.min,x.dev,x.tabs?x.tabs.split(', ').map(t=>tabs[t]||t).join(', '):'',x.ch,x.what]);
-  r.font={name:'Arial',size:10};r.alignment={vertical:'top',wrapText:true};r.getCell(1).numFmt='ddd dd mmm yyyy';const b={style:'thin',color:{argb:'FFE4E6E7'}};r.eachCell({includeEmpty:true},c=>c.border={bottom:b})});
- const last=ws.rowCount;const t=ws.addRow(['TOTAL',H.rows.length+' visits','','','',{formula:`SUM(F5:F${last})`},'','',{formula:`SUM(I5:I${last})`},'']);t.eachCell({includeEmpty:true},c=>{c.font={name:'Arial',bold:true};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFBAFF00'}}});
- ws.autoFilter={from:{row:4,column:1},to:{row:last,column:C.length}};
+ const tabs=H.opt.tabs||{},roles=H.opt.roles||{},app=H.opt.app||'Vibes app',S=hSummary(),P=hPeople();
+ const who=!H.p?'everyone':H.p.startsWith('div:')?'All of '+H.p.slice(4):H.p;
+ const wb=new ExcelJS.Workbook();wb.creator=app+' · Samir@vibes.ae';
+ const B={style:'thin',color:{argb:'FFE4E6E7'}},F=(c)=>({type:'pattern',pattern:'solid',fgColor:{argb:'FF'+c}});
+ const sheet=(name,title,C)=>{const ws=wb.addWorksheet(name,{views:[{state:'frozen',ySplit:4,showGridLines:false}]});
+  ws.mergeCells(1,1,1,C.length);ws.getCell(1,1).value=app+' – '+title;ws.getCell(1,1).font={name:'Arial',bold:true,size:15};
+  ws.mergeCells(2,1,2,C.length);ws.getCell(2,1).value=fd(H.f)+' to '+fd(H.t)+' · '+who+' · exported '+new Date().toLocaleString('en-GB')+' · Samir@vibes.ae · INTERNAL';ws.getCell(2,1).font={name:'Arial',size:9,color:{argb:'FF6B7378'}};
+  for(let i=1;i<=C.length;i++)ws.getCell(3,i).fill=F('CE00FF');ws.getRow(3).height=4;
+  const hr=ws.getRow(4);C.forEach((c,i)=>{const x=hr.getCell(i+1);x.value=c[0];x.font={name:'Arial',bold:true,color:{argb:'FFFFFFFF'},size:10};x.fill=F('0B0B0B');x.alignment={vertical:'middle',wrapText:true};ws.getColumn(i+1).width=c[1]});hr.height=30;return ws};
+ const row=(ws,vals,o={})=>{const r=ws.addRow(vals);r.font={name:'Arial',size:10,bold:!!o.b};r.alignment={vertical:'top',wrapText:true};r.eachCell({includeEmpty:true},c=>{c.border={bottom:B};if(o.fill)c.fill=F(o.fill)});return r};
+ const hrs=m=>Math.round(m/60*100)/100;
+ if(!H.p||H.p.startsWith('div:')){const ws=sheet('Summary by division','Activity summary by division',[['Division',18],['Visits',9],['People active',13],['Staff in list',12],['Time spent (hours)',14],['Average per visit (min)',15],['Changes',10]]);
+  S.divs.forEach(d=>row(ws,[d.div,d.a.visits,d.a.people,d.staff,hrs(d.a.min),d.a.avg,d.a.ch]));const n=ws.rowCount;
+  row(ws,['TOTAL',{formula:`SUM(B5:B${n})`},S.total.people,{formula:`SUM(D5:D${n})`},{formula:`SUM(E5:E${n})`},S.total.avg,{formula:`SUM(G5:G${n})`}],{b:1,fill:'BAFF00'});ws.getColumn(5).numFmt='0.00'}
+ {const ws=sheet('Summary by person','Activity summary by person',[['Division',16],['Name',26],['Visits',9],['Days active',11],['Time spent (hours)',14],['Average per visit (min)',15],['Changes',10],['Last active',20]]);
+  let dv='';S.people.forEach(p=>{if(p.div!==dv){dv=p.div;row(ws,[dv,'','','','','','',''],{b:1,fill:'F4F4F2'})}row(ws,[p.div,p.name,p.a.visits,p.a.days,hrs(p.a.min),p.a.avg,p.a.ch,p.a.last?fd(p.a.last.slice(0,10))+' '+p.a.last.slice(11):'No visit'])});
+  const n=ws.rowCount;row(ws,['TOTAL','',{formula:`SUM(C5:C${n})`},'',{formula:`SUM(E5:E${n})`},'',{formula:`SUM(G5:G${n})`},''],{b:1,fill:'BAFF00'});ws.getColumn(5).numFmt='0.00'}
+ {const C=[['Date',14],['Division',14],['Name',26],['Role',12],['Opened',9],['Last active',11],['Time spent (min)',12],['Device',13],['Pages used',38],['Changes',9],['What changed',70]];const ws=sheet('All visits','All visits',C);
+  H.rows.forEach(x=>{const[y,m,d]=x.date.split('-').map(Number);const r=row(ws,[new Date(Date.UTC(y,m-1,d)),P.divOf(x.name),x.name,roles[x.role]||x.role,x.open,x.last,x.min,x.dev,x.tabs?x.tabs.split(', ').map(t=>tabs[t]||t).join(', '):'',x.ch,x.what]);r.getCell(1).numFmt='ddd dd mmm yyyy'});
+  const n=ws.rowCount;row(ws,['TOTAL','',H.rows.length+' visits','','','',{formula:`SUM(G5:G${n})`},'','',{formula:`SUM(J5:J${n})`},''],{b:1,fill:'BAFF00'});ws.autoFilter={from:{row:4,column:1},to:{row:n,column:C.length}}}
  const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=app.replace(/[^A-Za-z0-9 ]/g,'')+' - Activity history '+H.f+' to '+H.t+'.xlsx';document.body.appendChild(a);a.click();a.remove()};
 })();
 /* ===== end Vibes shared ===== */
@@ -1019,7 +1053,7 @@ function vSet(){
  ${VA.historyHTML()}`;
  on(()=>{
   VA.initReportKey({call:b=>call(b)});
-  VA.initHistory({call:b=>call(b),names:()=>D.people.map(p=>p.name),app:'Vibes Activity Tracker 2027',tabs:{day:'My day',week:'My week',team:'Team',person:'Person',projects:'Team projects',reports:'Reports',settings:'Settings',guide:'Guide',plan:'Morning plan'},roles:{admin:'Admin',full:'Full time',temp:'Temporary',view:'View only'}});
+  VA.initHistory({call:b=>call(b),names:()=>D.people.map(p=>p.name),people:()=>D.people,divs:['Director'].concat(DIVS,['Finance']),app:'Vibes Activity Tracker 2027',tabs:{day:'My day',week:'My week',team:'Team',person:'Person',projects:'Team projects',reports:'Reports',settings:'Settings',guide:'Guide',plan:'Morning plan'},roles:{admin:'Admin',full:'Full time',temp:'Temporary',view:'View only'}});
   document.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{const k=b.dataset.pin,i=$('pn'+k),v=i.value.trim();if(v.length<4){toast('A PIN needs at least 4 characters.');return}
    const r=await act({action:'setPin',which:k,newPin:v},true);if(r){toast('PIN saved');if(k==='ADMIN'){PIN=v;sset('vat_pin',v)}}});
   $('sDueGo').onclick=()=>act({action:'saveCfg',due:$('sDue').value,what:'Plan due time: '+$('sDue').value},true).then(r=>r&&toast('Saved'));
